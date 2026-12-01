@@ -64,14 +64,24 @@ function lockPointer(element) {
  * Starts sampling. `active()` says whether this page is in control (only then are frames sent);
  * `send(frame)` delivers an ArrayBuffer. `layout` comes from keymap.js. With a mouse-look layout,
  * clicking `screen` locks the pointer to it. `onDrivingChange(on)` reports the driving toggle.
+ * `onState(state)` fires on state changes (live when active, local preview while waiting).
  */
-export function startInput({ active, send, layout, screen, onDrivingChange = () => {} }) {
+export function startInput({
+  active,
+  send,
+  layout,
+  screen,
+  sensitivity = 1,
+  onDrivingChange = () => {},
+  onState = () => {},
+}) {
   const latch = new PressLatch(MIN_PRESS_MS);
   const look = new MouseLook();
-  const typing = () => document.activeElement?.matches?.('input, textarea, select') === true;
+  look.setSensitivity(sensitivity);
   const locked = () => Boolean(screen) && document.pointerLockElement === screen;
   let driving = false;
   let lastFrame = null;
+  let lastPreviewFrame = null;
   let lastSentAt = 0;
 
   const setDriving = (on) => {
@@ -81,7 +91,14 @@ export function startInput({ active, send, layout, screen, onDrivingChange = () 
   };
 
   window.addEventListener('keydown', (event) => {
-    if (!isLayoutKey(layout, event.code) || typing()) return;
+    if (!isLayoutKey(layout, event.code)) return;
+    const focused = document.activeElement;
+    if (focused?.matches('input[type="range"]')) {
+      // Keep native arrow-key adjustment, but let WASD work after changing sensitivity.
+      if (event.code.startsWith('Arrow')) return;
+    } else if (focused?.matches('input, textarea, select') || focused?.isContentEditable) {
+      return;
+    }
     if (active()) event.preventDefault();
     if (event.code === layout.driving?.toggle) {
       if (active() && !event.repeat) setDriving(!driving);
@@ -93,17 +110,22 @@ export function startInput({ active, send, layout, screen, onDrivingChange = () 
   const releaseAll = () => {
     latch.reset();
     look.reset();
+    lastPreviewFrame = null;
+    onState({ buttons: {}, triggers: { l2: 0, r2: 0 }, sticks: { lx: 0, ly: 0, rx: 0, ry: 0 } });
     if (active()) send(encodeInput({}));
     lastFrame = null;
   };
   window.addEventListener('blur', releaseAll);
   document.addEventListener('visibilitychange', () => document.hidden && releaseAll());
 
-  if (layout.mouseLook && screen) {
+  screen?.addEventListener('click', (event) => {
+    if (!active() || event.target.closest('button, a')) return;
+    screen.focus({ preventScroll: true });
     // The click that locks the pointer is not a game click: mouse buttons count only once locked.
-    screen.addEventListener('click', () => {
-      if (active() && !locked()) lockPointer(screen);
-    });
+    if (layout.mouseLook && !locked()) lockPointer(screen);
+  });
+
+  if (layout.mouseLook && screen) {
     screen.addEventListener('contextmenu', (event) => event.preventDefault());
     document.addEventListener('mousemove', (event) => {
       if (locked()) look.move(event.movementX, event.movementY);
@@ -123,17 +145,23 @@ export function startInput({ active, send, layout, screen, onDrivingChange = () 
   }
 
   setInterval(() => {
-    if (!active()) {
+    const isActive = active();
+    const now = performance.now();
+    const keys = mapKeys(layout, latch.held(now), { driving: isActive && driving });
+    const mouse = isActive && locked() ? look.sample(now) : [0, 0];
+    const sampled = sample(keys, mouse);
+    const frame = encodeInput(sampled);
+    if (!sameFrame(frame, lastPreviewFrame)) {
+      lastPreviewFrame = frame;
+      onState(sampled);
+    }
+    if (!isActive) {
       lastFrame = null;
       // A new turn starts on foot with a free pointer.
       setDriving(false);
       if (locked()) document.exitPointerLock();
       return;
     }
-    const now = performance.now();
-    const keys = mapKeys(layout, latch.held(now), { driving });
-    const mouse = locked() ? look.sample(now) : [0, 0];
-    const frame = encodeInput(sample(keys, mouse));
     const changed = !sameFrame(frame, lastFrame);
     if ((changed && now - lastSentAt >= MIN_SEND_MS) || now - lastSentAt >= HEARTBEAT_MS) {
       send(frame);
@@ -141,4 +169,10 @@ export function startInput({ active, send, layout, screen, onDrivingChange = () 
       lastSentAt = now;
     }
   }, POLL_MS);
+
+  return {
+    setSensitivity(scale) {
+      look.setSensitivity(scale);
+    },
+  };
 }

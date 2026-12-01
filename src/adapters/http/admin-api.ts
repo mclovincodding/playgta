@@ -1,5 +1,6 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { type ChatBadge, isChatBadge } from '../../domain/chat.ts';
 import type { PauseReason } from '../../domain/turn-queue.ts';
 import { PayloadTooLarge, readJsonObject, reply } from './http-util.ts';
 
@@ -11,6 +12,11 @@ export interface AdminBackend {
   kick(playerId: string): boolean;
   skipTurn(): boolean;
   setPaused(reason: PauseReason, paused: boolean): void;
+  grantCredits?(id: string, delta: number): { id: string; balance: number } | null;
+  grantPoints?(id: string, delta: number): { id: string; points: number } | null;
+  setRole?(id: string, badge: ChatBadge): { id: string; badge: ChatBadge } | null;
+  startAuction?(durationSeconds: number, minBid: number): object;
+  setCampaign?(update: { title?: string; current?: number; goal?: number }): object;
 }
 
 type AdminApiOptions = {
@@ -62,6 +68,60 @@ export class AdminApi {
         const body = await readJsonObject(req);
         if (typeof body?.id !== 'string') return reply(res, 400);
         return reply(res, b.kick(body.id) ? 204 : 404);
+      }
+      case 'POST credits': {
+        const body = await readJsonObject(req);
+        if (
+          typeof body?.id !== 'string' ||
+          !body.id.trim() ||
+          typeof body.delta !== 'number' ||
+          !Number.isInteger(body.delta)
+        ) {
+          return reply(res, 400);
+        }
+        const updated = b.grantCredits?.(body.id.trim(), body.delta) ?? null;
+        return updated ? reply(res, 200, updated) : reply(res, 404);
+      }
+      case 'POST points': {
+        const body = await readJsonObject(req);
+        if (
+          typeof body?.id !== 'string' ||
+          !body.id.trim() ||
+          typeof body.delta !== 'number' ||
+          !Number.isInteger(body.delta)
+        ) {
+          return reply(res, 400);
+        }
+        const updated = b.grantPoints?.(body.id.trim(), body.delta) ?? null;
+        return updated ? reply(res, 200, updated) : reply(res, 404);
+      }
+      case 'POST role': {
+        const body = await readJsonObject(req);
+        if (typeof body?.id !== 'string' || !body.id.trim() || !isChatBadge(body.badge)) {
+          return reply(res, 400);
+        }
+        const updated = b.setRole?.(body.id.trim(), body.badge) ?? null;
+        return updated ? reply(res, 200, updated) : reply(res, 404);
+      }
+      case 'POST auction': {
+        const body = await readJsonObject(req);
+        const seconds = typeof body?.seconds === 'number' ? body.seconds : 180;
+        const minBid = typeof body?.minBid === 'number' ? body.minBid : 20;
+        if (!Number.isInteger(seconds) || seconds < 10 || !Number.isInteger(minBid) || minBid < 1) {
+          return reply(res, 400);
+        }
+        const snap = b.startAuction?.(seconds, minBid) ?? null;
+        return snap ? reply(res, 200, snap) : reply(res, 404);
+      }
+      case 'POST campaign': {
+        const body = await readJsonObject(req);
+        if (!body) return reply(res, 400);
+        const updated = b.setCampaign?.({
+          ...(typeof body.title === 'string' && { title: body.title }),
+          ...(typeof body.current === 'number' && { current: body.current }),
+          ...(typeof body.goal === 'number' && { goal: body.goal }),
+        });
+        return updated ? reply(res, 200, updated) : reply(res, 404);
       }
     }
     return reply(res, 404);

@@ -1,8 +1,8 @@
 // WHEP playback through the server's signaling proxy, and frozen-picture detection.
 
 const ICE_GATHERING_TIMEOUT_MS = 2000;
-/** Playout buffer: smoothness over the last ~0.1 s of latency. */
-const PLAYOUT_BUFFER_MS = 100;
+/** Keep the browser's target buffer short for interactive console play. */
+const PLAYOUT_BUFFER_MS = 50;
 
 /** Resolves once ICE gathering is done (or after a short timeout: what we have is enough). */
 function iceGatheringDone(connection) {

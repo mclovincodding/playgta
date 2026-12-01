@@ -12,11 +12,16 @@
 const USAGE = `Usage: bun run admin [--json] <command>
 
 Commands:
-  status            Show the line and connected players
-  skip              End the current turn (alias: next)
-  pause             Freeze the turn clock
-  resume            Restart the turn clock
-  kick <player-id>  Remove a player from the line
+  status                    Show the line and connected players
+  skip                      End the current turn (alias: next)
+  pause                     Freeze the turn clock
+  resume                    Restart the turn clock
+  kick <player-id>          Remove a player from the line
+  credit <id> <delta>       Add or subtract credits for a player or account id
+  points <id> <delta>       Add or subtract PlayPoints for a player or account id
+  role <id> <badge>         Set chat badge: owner, mod, vip, or none
+  auction [sec] [minBid]    Start a flash auction round (defaults: 180s, 20 cr)
+  campaign <cur> [goal]     Update the live campaign progress bar
 
 Environment: ADMIN_TOKEN (required), ADMIN_URL (default http://127.0.0.1:$PORT, PORT defaults to 3000).`;
 
@@ -26,6 +31,11 @@ export type Command =
   | { name: 'pause' }
   | { name: 'resume' }
   | { name: 'kick'; id: string }
+  | { name: 'credit'; id: string; delta: number }
+  | { name: 'points'; id: string; delta: number }
+  | { name: 'role'; id: string; badge: 'owner' | 'mod' | 'vip' | 'none' }
+  | { name: 'auction'; seconds: number; minBid: number }
+  | { name: 'campaign'; current: number; goal?: number; title?: string }
   | { name: 'help' };
 
 type Parsed = { ok: true; command: Command; json: boolean } | { ok: false; error: string };
@@ -56,6 +66,42 @@ export function parseArgs(argv: readonly string[]): Parsed {
     case 'kick':
       if (!rest[0]) return { ok: false, error: 'kick needs a player id (see `status`)' };
       return extra(2) ?? ok({ name: 'kick', id: rest[0] });
+    case 'credit': {
+      if (!rest[0] || rest[1] === undefined) return { ok: false, error: 'credit needs <id> and integer <delta>' };
+      const delta = Number(rest[1]);
+      if (!Number.isInteger(delta)) return { ok: false, error: `credit delta must be an integer (got "${rest[1]}")` };
+      return extra(3) ?? ok({ name: 'credit', id: rest[0], delta });
+    }
+    case 'points': {
+      if (!rest[0] || rest[1] === undefined) return { ok: false, error: 'points needs <id> and integer <delta>' };
+      const delta = Number(rest[1]);
+      if (!Number.isInteger(delta)) return { ok: false, error: `points delta must be an integer (got "${rest[1]}")` };
+      return extra(3) ?? ok({ name: 'points', id: rest[0], delta });
+    }
+    case 'role': {
+      const badge = rest[1];
+      if (!rest[0] || !badge || !['owner', 'mod', 'vip', 'none'].includes(badge)) {
+        return { ok: false, error: 'role needs <id> and <owner|mod|vip|none>' };
+      }
+      return extra(3) ?? ok({ name: 'role', id: rest[0], badge: badge as 'owner' | 'mod' | 'vip' | 'none' });
+    }
+    case 'auction': {
+      const seconds = rest[0] !== undefined ? Number(rest[0]) : 180;
+      const minBid = rest[1] !== undefined ? Number(rest[1]) : 20;
+      if (!Number.isInteger(seconds) || seconds < 10 || !Number.isInteger(minBid) || minBid < 1) {
+        return { ok: false, error: 'auction needs integer [seconds >= 10] and [minBid >= 1]' };
+      }
+      return extra(3) ?? ok({ name: 'auction', seconds, minBid });
+    }
+    case 'campaign': {
+      const current = rest[0] !== undefined ? Number(rest[0]) : Number.NaN;
+      const goal = rest[1] !== undefined ? Number(rest[1]) : undefined;
+      if (!Number.isInteger(current) || current < 0 || (goal !== undefined && (!Number.isInteger(goal) || goal < 0))) {
+        return { ok: false, error: 'campaign needs integer <current> and optional integer [goal]' };
+      }
+      const title = rest.slice(2).join(' ').trim() || undefined;
+      return ok({ name: 'campaign', current, ...(goal !== undefined && { goal }), ...(title && { title }) });
+    }
     default:
       return { ok: false, error: `Unknown command: ${name}` };
   }
@@ -97,6 +143,20 @@ export class AdminClient {
         return this.#call('POST', command.name);
       case 'kick':
         return this.#call('POST', 'kick', { id: command.id });
+      case 'credit':
+        return this.#call('POST', 'credits', { id: command.id, delta: command.delta });
+      case 'points':
+        return this.#call('POST', 'points', { id: command.id, delta: command.delta });
+      case 'role':
+        return this.#call('POST', 'role', { id: command.id, badge: command.badge });
+      case 'auction':
+        return this.#call('POST', 'auction', { seconds: command.seconds, minBid: command.minBid });
+      case 'campaign':
+        return this.#call('POST', 'campaign', {
+          current: command.current,
+          ...(command.goal !== undefined && { goal: command.goal }),
+          ...(command.title !== undefined && { title: command.title }),
+        });
     }
     throw new Error('unknown command');
   }
@@ -143,6 +203,24 @@ export function describeResult(command: Command, result: ApiResult, now: number)
       return 'Turn clock resumed.';
     case 'kick':
       return `Removed ${command.id}.`;
+    case 'credit': {
+      const body = result.body as { id?: string; balance?: number } | null;
+      return `Credits for ${body?.id ?? command.id}: ${body?.balance ?? 0}.`;
+    }
+    case 'points': {
+      const body = result.body as { id?: string; points?: number } | null;
+      return `PlayPoints for ${body?.id ?? command.id}: ${body?.points ?? 0}.`;
+    }
+    case 'role': {
+      const body = result.body as { id?: string; badge?: string } | null;
+      return `Badge for ${body?.id ?? command.id}: ${body?.badge ?? command.badge}.`;
+    }
+    case 'auction':
+      return `Auction started (${command.seconds}s, min ${command.minBid} credits).`;
+    case 'campaign': {
+      const body = result.body as { current?: number; goal?: number } | null;
+      return `Campaign: ${body?.current ?? command.current}/${body?.goal ?? command.goal ?? 0}.`;
+    }
     default:
       return USAGE;
   }

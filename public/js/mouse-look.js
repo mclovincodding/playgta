@@ -8,14 +8,16 @@
 // starts at `minOutput` instead of crawling up from zero.
 
 const DEFAULTS = {
-  /** Stick deflection per pixel per millisecond: 1 px/ms (a moderate flick) is half a stick. */
-  gain: 0.5,
-  /** Smoothing half-life. Longer is steadier but keeps turning a little after the mouse stops. */
-  halfLifeMs: 20,
+  /** Stick deflection per pixel per millisecond: gentle enough to avoid camera overshoot. */
+  gain: 0.35,
+  /** Smoothing half-life. Longer is steadier while still centering fast when the mouse stops. */
+  halfLifeMs: 22,
   /** Smallest deflection sent while the mouse moves, to clear the game's dead zone. */
   minOutput: 0.15,
+  /** Response curve exponent (> 1 softens fine aim while keeping fast flicks at full speed). */
+  curve: 1.25,
   /** Below this (before minOutput is added) the stick counts as centered. */
-  rest: 0.03,
+  rest: 0.012,
   /** Larger single reports are cut: browsers sometimes report a jump when the pointer locks. */
   maxDelta: 200,
 };
@@ -25,7 +27,14 @@ const clamp = (value, limit) => (Number.isFinite(value) ? Math.max(-limit, Math.
 export class MouseLook {
   constructor(options = {}) {
     this.options = { ...DEFAULTS, ...options };
+    this.sensitivity = 1;
     this.reset();
+  }
+
+  /** Multiplies look speed by `scale` (clamped 0.25..2.5) for different mouse DPIs. */
+  setSensitivity(scale) {
+    const n = Number(scale);
+    this.sensitivity = Number.isFinite(n) ? Math.max(0.25, Math.min(2.5, n)) : 1;
   }
 
   /** Adds one movement report (pixels, right and down positive). */
@@ -42,8 +51,9 @@ export class MouseLook {
     this.last = now;
     if (dt === 0) return this.output();
     const keep = 0.5 ** (dt / halfLifeMs);
-    this.vx = this.vx * keep + (this.dx / dt) * gain * (1 - keep);
-    this.vy = this.vy * keep + (this.dy / dt) * gain * (1 - keep);
+    const effectiveGain = gain * this.sensitivity;
+    this.vx = this.vx * keep + (this.dx / dt) * effectiveGain * (1 - keep);
+    this.vy = this.vy * keep + (this.dy / dt) * effectiveGain * (1 - keep);
     this.dx = 0;
     this.dy = 0;
     const magnitude = Math.hypot(this.vx, this.vy);
@@ -59,10 +69,11 @@ export class MouseLook {
   }
 
   output() {
-    const { minOutput } = this.options;
+    const { minOutput, curve } = this.options;
     const magnitude = Math.hypot(this.vx, this.vy);
     if (magnitude === 0) return [0, 0];
-    const scaled = minOutput + (1 - minOutput) * Math.min(1, magnitude);
+    const curved = Math.min(1, magnitude) ** curve;
+    const scaled = minOutput + (1 - minOutput) * curved;
     return [(this.vx / magnitude) * scaled, (this.vy / magnitude) * scaled];
   }
 

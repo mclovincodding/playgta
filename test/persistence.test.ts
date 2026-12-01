@@ -1,12 +1,18 @@
 import { afterAll, describe, expect, it } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { PaymentsApi } from '../src/adapters/http/payments-api.ts';
+import { LivePixClient } from '../src/adapters/livepix/livepix-client.ts';
 import { readJsonFile, SaveScheduler, writeJsonFileAtomic } from '../src/adapters/persistence/state-file.ts';
+import { CreditsStore } from '../src/application/credits.ts';
 import { captureState, parseState, restoreState, type StateParts } from '../src/application/line-snapshot.ts';
 import { LoginSessions } from '../src/application/login-sessions.ts';
 import { PlaySession } from '../src/application/play-session.ts';
 import { Presence } from '../src/application/presence.ts';
+import { hashToken } from '../src/application/tokens.ts';
 import { TurnQueue } from '../src/domain/turn-queue.ts';
 import { FakeClock, RecordingConsole } from './helpers.ts';
 
@@ -23,6 +29,101 @@ function server(clock: FakeClock) {
 }
 
 describe('state snapshot', () => {
+  it('restores pending LivePix checkouts and deduplicates deliveries after another restart', async () => {
+    const clock = new FakeClock();
+    const dir = mkdtempSync(join(tmpdir(), 'playgta-payment-'));
+    const file = join(dir, 'state.json');
+    let verifications = 0;
+    let failWrite = false;
+    const clientKeys: [string, string][] = [[hashToken('browser-resume'), 'browser-session']];
+    const mockFetch = (async (url: string) => {
+      switch (url) {
+        case 'https://oauth.livepix.gg/oauth2/token':
+          return Response.json({ access_token: 'mock-token', expires_in: 3600 });
+        case 'https://api.livepix.gg/v2/payments':
+          return Response.json({ data: { reference: 'ref-1', redirectUrl: 'https://checkout.example.test/ref-1' } });
+        case 'https://api.livepix.gg/v2/payments/pay-1':
+          verifications++;
+          return Response.json({ data: { id: 'pay-1', reference: 'ref-1', amount: 1000, currency: 'BRL' } });
+        default:
+          throw new Error('Unexpected LivePix request');
+      }
+    }) as typeof fetch;
+
+    async function run(
+      use: (post: (route: string, body: object) => Promise<Response>, credits: CreditsStore) => Promise<void>,
+    ) {
+      const parts = { ...server(clock).parts, credits: new CreditsStore() };
+      const state = parseState(readJsonFile(file), { now: clock.now, maxAgeMs: MIN });
+      if (state) {
+        expect(state.payments?.clientKeys).toEqual(clientKeys);
+        restoreState(state, parts, { now: clock.now, graceMs: 90_000 });
+      }
+      const payments = new PaymentsApi({
+        provider: 'livepix',
+        accessToken: '',
+        webhookSecret: '',
+        publicUrl: 'https://play.example.test',
+        livepix: new LivePixClient({ clientId: 'mock-client', clientSecret: 'mock-secret', fetchImpl: mockFetch }),
+        ...(state?.payments && { saved: state.payments }),
+        resolveTarget: () => 'kick:player',
+        grantCredits: (id, delta) => ({ id, balance: parts.credits.grant(id, delta) }),
+        save: () => {
+          if (failWrite) throw new Error('Mock disk failure');
+          writeJsonFileAtomic(file, {
+            ...captureState(parts, clock.now),
+            payments: { ...payments.saved(), clientKeys },
+          });
+        },
+      });
+      const http = createServer((req, res) => {
+        void payments.handle(req, res).catch(() => res.writeHead(500).end());
+      });
+      await new Promise<void>((resolve) => http.listen(0, '127.0.0.1', resolve));
+      const base = `http://127.0.0.1:${(http.address() as AddressInfo).port}/api/payments/`;
+      const post = (route: string, body: object) =>
+        fetch(base + route, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+      try {
+        await use(post, parts.credits);
+      } finally {
+        http.closeAllConnections();
+        await new Promise<void>((resolve) => http.close(() => resolve()));
+      }
+    }
+
+    const event = { clientId: 'mock-client', event: 'new', resource: { type: 'payment', id: 'pay-1' } };
+    try {
+      await run(async (post) => {
+        const checkout = await post('checkout', { packageId: 'pack-25', targetId: 'browser-session' });
+        expect(checkout.status).toBe(200);
+        expect(await checkout.json()).toMatchObject({ reference: 'ref-1' });
+      });
+      clock.advance(2 * MIN);
+      await run(async (post, credits) => {
+        failWrite = true;
+        expect((await post('webhook', event)).status).toBe(500);
+        failWrite = false;
+        const retried = await post('webhook', event);
+        expect(retried.status).toBe(200);
+        expect(await retried.json()).toEqual({ duplicate: true });
+        expect(credits.balanceOf('kick:player')).toBe(25);
+      });
+      await run(async (post, credits) => {
+        const duplicate = await post('webhook', event);
+        expect(duplicate.status).toBe(200);
+        expect(await duplicate.json()).toEqual({ duplicate: true });
+        expect(credits.balanceOf('kick:player')).toBe(25);
+        expect(verifications).toBe(1);
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('restores the line, resume tokens and logins', () => {
     const clock = new FakeClock();
     const before = server(clock);
@@ -131,17 +232,45 @@ describe('state snapshot', () => {
     const dup = { id: 'a', name: 'A', resumeHash: 'h' };
     expect(parseState({ ...saved, waiting: [dup, dup] }, opts)).toBeNull();
   });
+
+  it('persists credit balances, XP levels, badges and free-turn counts across restarts', () => {
+    const clock = new FakeClock();
+    const before = server(clock);
+    const credits = new CreditsStore();
+    credits.grant('kick:1', 35);
+    credits.consumeFreeTurn('kick:1', 1);
+    credits.addXp('kick:1', 420);
+    credits.setBadge('kick:1', 'owner');
+    const saved = captureState({ ...before.parts, credits }, clock.now);
+    const parsed = parseState(saved, { now: clock.now + 11 * MIN, maxAgeMs: 10 * MIN })!;
+    expect(parsed).not.toBeNull();
+
+    const after = server(clock);
+    const restoredCredits = new CreditsStore();
+    restoreState(parsed, { ...after.parts, credits: restoredCredits }, { now: clock.now + 11 * MIN, graceMs: 90_000 });
+    expect(restoredCredits.statusOf('kick:1', 1)).toMatchObject({
+      balance: 35,
+      freeRemaining: 0,
+      xp: 420,
+      level: 3,
+      badge: 'owner',
+      vip: true,
+    });
+  });
 });
 
 describe('state file', () => {
   const dir = mkdtempSync(join(tmpdir(), 'playgta-test-'));
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-  it('writes atomically with owner-only permissions and reads it back', () => {
+  it('writes atomically and reads back the saved state', () => {
     const file = join(dir, 'nested', 'state.json');
     writeJsonFileAtomic(file, { ok: 1 });
     expect(readJsonFile(file)).toStrictEqual({ ok: 1 });
-    expect(statSync(file).mode & 0o777).toBe(0o600);
+    // Windows does not expose POSIX owner and group permissions through stat.
+    if (process.platform !== 'win32') {
+      expect(statSync(file).mode & 0o777).toBe(0o600);
+    }
     expect(() => readFileSync(`${file}.tmp`)).toThrow();
   });
 
@@ -152,6 +281,7 @@ describe('state file', () => {
     const corrupt = join(dir, 'corrupt.json');
     writeFileSync(corrupt, '{not json');
     expect(readJsonFile(corrupt, { log: (l) => logs.push(l) })).toBeUndefined();
+    expect(() => readJsonFile(corrupt, { strict: true })).toThrow('Invalid JSON');
     expect(logs.length).toBe(1);
   });
 

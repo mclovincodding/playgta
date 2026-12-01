@@ -2,12 +2,14 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { APP_NAME } from '../../app-info.ts';
 import type { Account, LoginSessions } from '../../application/login-sessions.ts';
 import type { IdentityProvider } from '../kick/kick-oauth.ts';
-import { cookie, readCookie } from './http-util.ts';
+import { KickWebhookVerifier } from '../kick/kick-webhook.ts';
+import { cookie, PayloadTooLarge, readBody, readCookie, reply } from './http-util.ts';
 
 const SESSION_COOKIE = `${APP_NAME}_session`;
 const LOGIN_COOKIE = `${APP_NAME}_login`;
 const LOGIN_COOKIE_PATH = '/auth/kick';
 const LOGIN_TTL_SECONDS = 600;
+const MAX_KICK_WEBHOOK_BYTES = 4096;
 /** Several pending logins, so a double tap or a second tab does not break the first one. */
 const MAX_PENDING_LOGINS = 3;
 const PENDING_LOGIN = /^[\w-]{1,128}\.[\w-]{1,128}$/;
@@ -19,6 +21,11 @@ type AuthApiOptions = {
   sessionTtlSeconds: number;
   /** The site's public address for the OAuth redirect URL; '' = derived from Host. */
   publicUrl: string;
+  /** Optional channel slug filter for Kick webhooks. */
+  kickChannel?: string;
+  kickWebhookVerifier?: KickWebhookVerifier;
+  /** Called when Kick delivers a follow/subscription event via webhook. */
+  onKickEvent?: (event: { kind: 'follow' | 'sub'; accountId: string }) => void;
   log?: (line: string) => void;
 };
 
@@ -31,13 +38,28 @@ export class AuthApi {
   readonly #sessions: LoginSessions;
   readonly #sessionTtlSeconds: number;
   readonly #publicUrl: string;
+  readonly #kickChannel: string;
+  readonly #kickWebhookVerifier: KickWebhookVerifier;
+  readonly #onKickEvent: ((event: { kind: 'follow' | 'sub'; accountId: string }) => void) | null;
   readonly #log: (line: string) => void;
 
-  constructor({ provider, sessions, sessionTtlSeconds, publicUrl, log = console.warn }: AuthApiOptions) {
+  constructor({
+    provider,
+    sessions,
+    sessionTtlSeconds,
+    publicUrl,
+    kickChannel = '',
+    kickWebhookVerifier = new KickWebhookVerifier(),
+    onKickEvent,
+    log = console.warn,
+  }: AuthApiOptions) {
     this.#provider = provider;
     this.#sessions = sessions;
     this.#sessionTtlSeconds = sessionTtlSeconds;
     this.#publicUrl = publicUrl.replace(/\/+$/, '');
+    this.#kickChannel = kickChannel.trim().toLowerCase();
+    this.#kickWebhookVerifier = kickWebhookVerifier;
+    this.#onKickEvent = onKickEvent ?? null;
     this.#log = log;
   }
 
@@ -77,8 +99,76 @@ export class AuthApi {
       await this.#callback(this.#provider, req, res, url);
       return true;
     }
+    if (this.#onKickEvent && route === 'POST /auth/kick/webhook') {
+      await this.#kickWebhook(req, res);
+      return true;
+    }
     res.writeHead(404).end('Not found');
     return true;
+  }
+
+  async #kickWebhook(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    let raw: Buffer;
+    try {
+      raw = await readBody(req, MAX_KICK_WEBHOOK_BYTES);
+    } catch (error) {
+      if (error instanceof PayloadTooLarge) {
+        reply(res, 413);
+        return;
+      }
+      throw error;
+    }
+    const signature = await this.#kickWebhookVerifier.verify(req.headers, raw);
+    if (signature !== 'valid') {
+      reply(res, signature === 'invalid' ? 401 : 503);
+      return;
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw.toString('utf8'));
+    } catch {
+      reply(res, 400);
+      return;
+    }
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      reply(res, 400);
+      return;
+    }
+    const body = parsed as Record<string, unknown>;
+    const broadcaster =
+      typeof body.broadcaster === 'object' && body.broadcaster !== null
+        ? (body.broadcaster as Record<string, unknown>)
+        : null;
+    const slug = typeof broadcaster?.channel_slug === 'string' ? broadcaster.channel_slug.trim().toLowerCase() : '';
+    if (this.#kickChannel && slug && slug !== this.#kickChannel) {
+      reply(res, 200, { ignored: true });
+      return;
+    }
+    const eventType = String(req.headers['kick-event-type'] ?? '');
+    if (eventType === 'channel.followed') {
+      const follower = body.follower as { user_id?: unknown } | undefined;
+      if (typeof follower?.user_id === 'number') {
+        this.#onKickEvent?.({ kind: 'follow', accountId: `kick:${follower.user_id}` });
+      }
+    } else if (eventType === 'channel.subscription.new' || eventType === 'channel.subscription.renewal') {
+      const subscriber = body.subscriber as { user_id?: unknown } | undefined;
+      if (typeof subscriber?.user_id === 'number') {
+        this.#onKickEvent?.({ kind: 'sub', accountId: `kick:${subscriber.user_id}` });
+      }
+    } else if (eventType === 'channel.subscription.gifts' && Array.isArray(body.giftees)) {
+      for (const giftee of body.giftees) {
+        const uid = (giftee as { user_id?: unknown } | undefined)?.user_id;
+        if (typeof uid === 'number') this.#onKickEvent?.({ kind: 'sub', accountId: `kick:${uid}` });
+      }
+    } else if (eventType === 'chat.message.sent') {
+      const sender = body.sender as { user_id?: unknown; identity?: { badges?: unknown[] } } | undefined;
+      const badges = Array.isArray(sender?.identity?.badges) ? sender.identity.badges : [];
+      const isSub = badges.some((b) => (b as { type?: unknown } | undefined)?.type === 'subscriber');
+      if (typeof sender?.user_id === 'number' && isSub) {
+        this.#onKickEvent?.({ kind: 'sub', accountId: `kick:${sender.user_id}` });
+      }
+    }
+    reply(res, 200, { ok: true });
   }
 
   /**

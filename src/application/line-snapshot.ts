@@ -1,4 +1,7 @@
+import { isChatBadge } from '../domain/chat.ts';
+import type { CreditsStore, SavedCreditAccount } from './credits.ts';
 import type { LoginSessions, SavedLogin } from './login-sessions.ts';
+import { isPaymentState, type PaymentState } from './payment-state.ts';
 import type { PlaySession, RestoredPlayer } from './play-session.ts';
 import type { Presence } from './presence.ts';
 
@@ -23,6 +26,9 @@ type SavedState = {
   current: (SavedPlayer & { remainingMs: number; frozen?: boolean }) | null;
   waiting: SavedPlayer[];
   logins: SavedLogin[];
+  credits?: SavedCreditAccount[];
+  payments?: PaymentState;
+  visits?: number;
 };
 
 /** The live objects a snapshot reads from and restores into. */
@@ -30,17 +36,33 @@ export type StateParts = {
   session: PlaySession;
   presence: Presence;
   logins: LoginSessions;
+  credits?: CreditsStore;
+  visits?: { get(): number; set(count: number): void };
 };
 
 /** Captures everything worth saving. Players nobody can reconnect as are left out. */
 export function captureState(parts: StateParts, now: number): SavedState {
-  const { session, presence, logins } = parts;
+  const { session, presence, logins, credits, visits } = parts;
   const { current, waiting, paused } = session.snapshot();
-  const save = (id: string, name: string): SavedPlayer | null => {
+  const save = (
+    id: string,
+    name: string,
+    priority?: boolean,
+    tier?: RestoredPlayer['tier'],
+    turnMs?: number,
+  ): SavedPlayer | null => {
     const resumeHash = presence.resumeHashOf(id);
     if (!resumeHash) return null;
     const origin = session.originOf(id);
-    return { id, name, resumeHash, ...(origin !== undefined && { origin }) };
+    return {
+      id,
+      name,
+      resumeHash,
+      ...(origin !== undefined && { origin }),
+      ...(priority && { priority: true }),
+      ...(tier && tier !== 'regular' && { tier }),
+      ...(turnMs !== undefined && { turnMs }),
+    };
   };
   const controller = current && save(current.id, current.name);
   const remainingMs = current ? Math.max(0, paused?.remainingMs ?? current.endsAt - now) : 0;
@@ -48,8 +70,10 @@ export function captureState(parts: StateParts, now: number): SavedState {
     version: STATE_VERSION,
     savedAt: now,
     current: controller && { ...controller, remainingMs, ...(paused && { frozen: true }) },
-    waiting: waiting.flatMap((p) => save(p.id, p.name) ?? []),
+    waiting: waiting.flatMap((p) => save(p.id, p.name, p.priority, p.tier, p.turnMs) ?? []),
     logins: logins.saved(),
+    ...(credits && { credits: credits.saved() }),
+    ...(visits && { visits: visits.get() }),
   };
 }
 
@@ -63,12 +87,37 @@ function isPlayer(v: unknown): v is SavedPlayer {
     isText(v.id) &&
     typeof v.name === 'string' &&
     isText(v.resumeHash) &&
-    (v.origin === undefined || isText(v.origin))
+    (v.origin === undefined || isText(v.origin)) &&
+    (v.priority === undefined || typeof v.priority === 'boolean') &&
+    (v.tier === undefined || v.tier === 'regular' || v.tier === 'priority' || v.tier === 'sub') &&
+    (v.turnMs === undefined || (typeof v.turnMs === 'number' && Number.isFinite(v.turnMs) && v.turnMs > 0))
   );
 }
 
 function isLogin(v: unknown): v is SavedLogin {
   return isObject(v) && isText(v.hash) && isText(v.id) && typeof v.name === 'string' && isTime(v.expiresAt);
+}
+
+function isCreditAccount(v: unknown): v is SavedCreditAccount {
+  return (
+    isObject(v) &&
+    isText(v.key) &&
+    typeof v.balance === 'number' &&
+    Number.isInteger(v.balance) &&
+    v.balance >= 0 &&
+    typeof v.freeUsed === 'number' &&
+    Number.isInteger(v.freeUsed) &&
+    v.freeUsed >= 0 &&
+    (v.points === undefined || (typeof v.points === 'number' && Number.isInteger(v.points) && v.points >= 0)) &&
+    (v.xp === undefined || (typeof v.xp === 'number' && Number.isInteger(v.xp) && v.xp >= 0)) &&
+    (v.badge === undefined || isChatBadge(v.badge)) &&
+    (v.vip === undefined || typeof v.vip === 'boolean') &&
+    (v.lastBoostAt === undefined || isTime(v.lastBoostAt)) &&
+    (v.boostDay === undefined || (typeof v.boostDay === 'number' && Number.isInteger(v.boostDay) && v.boostDay >= 0)) &&
+    (v.boostUsedToday === undefined ||
+      (typeof v.boostUsedToday === 'number' && Number.isInteger(v.boostUsedToday) && v.boostUsedToday >= 0)) &&
+    (v.bankedMs === undefined || isTime(v.bankedMs))
+  );
 }
 
 /**
@@ -86,6 +135,9 @@ export function parseState(raw: unknown, { now, maxAgeMs }: { now: number; maxAg
       [undefined, true, false].includes((current as Record<string, unknown>).frozen as boolean | undefined));
   if (!currentOk || !Array.isArray(waiting) || !waiting.every(isPlayer)) return null;
   if (!Array.isArray(logins) || !logins.every(isLogin)) return null;
+  if (raw.credits !== undefined && (!Array.isArray(raw.credits) || !raw.credits.every(isCreditAccount))) return null;
+  if (raw.payments !== undefined && !isPaymentState(raw.payments)) return null;
+  if (raw.visits !== undefined && (!Number.isInteger(raw.visits) || (raw.visits as number) < 0)) return null;
   // Each restored player needs their own presence entry, or they would never leave the line.
   const players: SavedPlayer[] = [...(isPlayer(current) ? [current] : []), ...waiting];
   if (new Set(players.map((p) => p.id)).size !== players.length) return null;
@@ -97,6 +149,9 @@ export function parseState(raw: unknown, { now, maxAgeMs }: { now: number; maxAg
     current: current as SavedState['current'],
     waiting,
     logins,
+    ...(raw.credits !== undefined && { credits: raw.credits }),
+    ...(raw.payments !== undefined && { payments: raw.payments }),
+    ...(raw.visits !== undefined && { visits: raw.visits as number }),
   };
   const fresh = saved.savedAt <= now && now - saved.savedAt <= maxAgeMs;
   return fresh ? saved : { ...saved, current: null, waiting: [] };
@@ -119,5 +174,7 @@ export function restoreState(
   parts.session.restore(current && { ...current, remainingMs: Math.max(0, current.remainingMs - downMs) }, waiting);
   for (const player of players) parts.presence.restore(player.id, player.resumeHash, graceMs);
   parts.logins.restore(saved.logins);
+  if (saved.credits && parts.credits) parts.credits.restore(saved.credits);
+  if (saved.visits !== undefined && parts.visits) parts.visits.set(saved.visits);
   return players.map((p) => p.id);
 }

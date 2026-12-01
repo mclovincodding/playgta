@@ -1,4 +1,4 @@
-import type { QueueSnapshot } from '../domain/turn-queue.ts';
+import type { NextConfirm, Player, QueueSnapshot, QueueTier } from '../domain/turn-queue.ts';
 import type { Clock } from './ports.ts';
 
 /** How many waiting players every viewer sees by name; the rest only count. */
@@ -9,27 +9,70 @@ type Position = { position: number | null };
 
 const NOT_IN_LINE: Position = Object.freeze({ position: null });
 
-/** The line as every viewer sees it: the controller, the first names, the total. */
+export type WaitingViewer = {
+  name: string;
+  priority?: boolean;
+  tier?: QueueTier;
+  turnMinutes?: number;
+  level?: number;
+  offline?: boolean;
+};
+
+export type WaitingEnricher = (player: Player) => { level?: number; offline?: boolean; turnMinutes?: number };
+
+/** The line as every viewer sees it: the controller, the first names, the total and tier counts. */
 type QueueMessage = {
   type: 'queue';
   serverNow: number;
   current: QueueSnapshot['current'];
-  waiting: Array<{ name: string }>;
+  waiting: WaitingViewer[];
+  nextConfirm?: NextConfirm;
   total: number;
+  counts?: { regular: number; priority: number; sub: number };
   paused: QueueSnapshot['paused'];
 };
 
+function tierOf(p: Player): QueueTier {
+  if (p.tier) return p.tier;
+  return p.priority ? 'priority' : 'regular';
+}
+
 /**
  * The shared queue message. The controller's id is included (a page must know it is in control,
- * and ids are not secrets); waiting players are names only.
+ * and ids are not secrets); waiting players are names and public queue metadata only.
  */
-export function queueMessage(snapshot: QueueSnapshot, now: number, top = QUEUE_TOP): QueueMessage {
+export function queueMessage(
+  snapshot: QueueSnapshot,
+  now: number,
+  top = QUEUE_TOP,
+  enrich?: WaitingEnricher,
+): QueueMessage {
+  const counts = { regular: 0, priority: 0, sub: 0 };
+  for (const player of snapshot.waiting) counts[tierOf(player)]++;
+  const waiting: WaitingViewer[] = [];
+  for (const player of snapshot.waiting.slice(0, top)) {
+    const item: WaitingViewer = { name: player.name };
+    if (player.priority) item.priority = true;
+    const tier = tierOf(player);
+    if (tier !== 'regular') item.tier = tier;
+    if (enrich) {
+      const extra = enrich(player);
+      if (extra.level !== undefined) item.level = extra.level;
+      if (extra.offline) item.offline = true;
+      if (extra.turnMinutes !== undefined) item.turnMinutes = extra.turnMinutes;
+    } else if (player.turnMs !== undefined) {
+      item.turnMinutes = Math.round(player.turnMs / 60_000);
+    }
+    waiting.push(item);
+  }
   return {
     type: 'queue',
     serverNow: now,
     current: snapshot.current,
-    waiting: snapshot.waiting.slice(0, top).map((p) => ({ name: p.name })),
+    waiting,
+    ...(snapshot.nextConfirm && { nextConfirm: snapshot.nextConfirm }),
     total: snapshot.waiting.length,
+    counts,
     paused: snapshot.paused,
   };
 }
@@ -60,13 +103,13 @@ export class QueueFeed {
   }
 
   /** The serialized message for every viewer, or null when nothing they see changed. */
-  shared(snapshot: QueueSnapshot, now: number): string | null {
-    const { serverNow: _ignored, total, ...head } = queueMessage(snapshot, 0, this.#top);
+  shared(snapshot: QueueSnapshot, now: number, enrich?: WaitingEnricher): string | null {
+    const { serverNow: _ignored, total, ...head } = queueMessage(snapshot, 0, this.#top, enrich);
     const headKey = JSON.stringify(head);
     if (headKey !== this.#lastHead) {
       this.#lastHead = headKey;
       this.#lastTotal = total;
-      return JSON.stringify(queueMessage(snapshot, now, this.#top));
+      return JSON.stringify(queueMessage(snapshot, now, this.#top, enrich));
     }
     if (total === this.#lastTotal) return null;
     this.#lastTotal = total;

@@ -57,6 +57,19 @@ describe('PlaySession', () => {
     expect(session.join('b', 'B', '1.2.3.4')).toBe(1);
   });
 
+  it('releases the console and frees the origin when a turn ends with zero extension', () => {
+    const clock = new FakeClock();
+    const device = new RecordingConsole();
+    const queue = new TurnQueue({ turnMs: 600_000, extensionMs: 0 }, clock.read);
+    const session = new PlaySession(queue, device, { now: clock.read, maxPlayersPerOrigin: 1 });
+    expect(session.join('a', 'A', '1.2.3.4')).toBe(0);
+    clock.advance(600_000);
+    expect(session.tick()).toBe(true);
+    expect(session.controllerId()).toBeNull();
+    expect(device.releases).toBe(1);
+    expect(session.join('b', 'B', '1.2.3.4')).toBe(0);
+  });
+
   it('releases the console when input goes silent', () => {
     const { session, device, clock } = setup();
     session.join('a', 'A');
@@ -142,5 +155,67 @@ describe('PlaySession', () => {
     expect(session.kick('b')).toBe(true);
     expect(session.kick('b')).toBe(false);
     expect(session.snapshot().waiting.length).toBe(0);
+  });
+
+  it('blocks input until a promoted player confirms and notifies on confirmation expiry', () => {
+    const clock = new FakeClock();
+    const device = new RecordingConsole();
+    const expired: string[] = [];
+    const queue = new TurnQueue({ turnMs: 600_000, extensionMs: 0, confirmMs: 20_000 }, clock.read);
+    const session = new PlaySession(queue, device, {
+      now: clock.read,
+      idleTurnMs: 20_000,
+      onConfirmExpired: (id) => expired.push(id),
+    });
+    session.join('a', 'A');
+    session.join('b', 'B');
+    session.join('c', 'C');
+
+    session.leave('a');
+    expect(session.controllerId()).toBe('b');
+    expect(session.idleKickAt()).toBeNull();
+    expect(session.input('b', pressCross)).toBe(false);
+    expect(device.applied.length).toBe(0);
+
+    clock.advance(20_000);
+    expect(session.tick()).toBe(true);
+    expect(expired).toStrictEqual(['b']);
+    expect(session.controllerId()).toBe('c');
+
+    expect(session.confirm('c')).toBe(true);
+    expect(session.input('c', pressCross)).toBe(true);
+    expect(device.applied.length).toBe(1);
+    expect(session.idleKickAt()).toBeNull(); // no one waiting after c
+  });
+
+  it('keeps active controller playing until turn end after #1 accepts during final seconds', () => {
+    const clock = new FakeClock();
+    const device = new RecordingConsole();
+    const expired: string[] = [];
+    const queue = new TurnQueue({ turnMs: 60_000, extensionMs: 0, confirmMs: 20_000 }, clock.read);
+    const session = new PlaySession(queue, device, {
+      now: clock.read,
+      idleTurnMs: 120_000,
+      onConfirmExpired: (id) => expired.push(id),
+    });
+    session.join('a', 'A');
+    session.join('b', 'B');
+
+    clock.advance(40_000);
+    expect(session.tick()).toBe(true);
+    expect(session.snapshot().nextConfirm?.id).toBe('b');
+
+    // b accepts with 20s left on a: a keeps control and b waits until a finishes.
+    expect(session.confirm('b')).toBe(true);
+    expect(session.input('b', pressCross)).toBe(false);
+    expect(session.input('a', pressCross)).toBe(true);
+    expect(device.applied.length).toBe(1);
+
+    clock.advance(20_000);
+    expect(session.tick()).toBe(true);
+    expect(expired).toStrictEqual([]);
+    expect(session.controllerId()).toBe('b');
+    expect(session.input('b', pressCross)).toBe(true);
+    expect(device.applied.length).toBe(2);
   });
 });

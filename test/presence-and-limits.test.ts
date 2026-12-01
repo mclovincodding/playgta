@@ -82,6 +82,16 @@ describe('VideoAccess', () => {
     expect(access.admit('b')).toBe('granted');
   });
 
+  it('admits connected spectators beyond the default cap in unlimited mode', () => {
+    const access = new VideoAccess({ isController: () => false, isConnected: (id) => id !== 'gone' }, null);
+    for (let index = 0; index < 8; index++) {
+      const viewer = `viewer-${index}`;
+      expect(access.admit(viewer)).toBe('granted');
+      access.register(viewer, `session-${index}`);
+    }
+    expect(access.admit('gone')).toBe('unknown');
+  });
+
   it('revokes sessions of players who are no longer upcoming', () => {
     let upcoming = new Set(['a']);
     const access = new VideoAccess(
