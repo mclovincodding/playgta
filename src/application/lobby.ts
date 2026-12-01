@@ -389,12 +389,13 @@ export class Lobby {
     if (result === 'origin-full') return account ? 'account-in-line' : 'origin-full';
     if (priorityReturn) this.#priorityReturnKeys.delete(creditKey);
     if (!inLine && credits) {
-      if (isOwner) {
+      if (usingBanked) {
+        // Banked time is always claimed (owner included), or it would be re-banked on top of itself.
+        credits.consumeBanked(creditKey);
+      } else if (isOwner) {
         // Owner plays free without spending credits or daily free turns.
       } else if (priority) {
         credits.spend(creditKey, priorityCost);
-      } else if (usingBanked) {
-        credits.consumeBanked(creditKey);
       } else if (monetization.paidMode && !credits.consumeFreeTurn(creditKey, monetization.freeTurns, this.#o.now())) {
         credits.spend(creditKey, monetization.turnCost);
       }

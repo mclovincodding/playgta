@@ -896,4 +896,43 @@ describe('Lobby', () => {
     expect(lobby.ownerAction(pOwner, ownerAcc, { action: 'resume' })).toBe(true);
     expect(session.snapshot().paused).toBeNull();
   });
+
+  it('does not keep re-banking owner time: banked time is claimed on rejoin', () => {
+    const clock = new FakeClock();
+    const device = new RecordingConsole();
+    const queue = new TurnQueue({ turnMs: 600_000, extensionMs: 0 }, clock.read);
+    const session = new PlaySession(queue, device, { now: clock.read, idleTurnMs: 0 });
+    const presence = new Presence({ graceMs: 30_000, now: clock.read, onExpire: () => {} });
+    const credits = new CreditsStore();
+    const lobby = new Lobby({
+      session,
+      presence,
+      notifier: new RecordingNotifier(),
+      keyframes: new KeyframeRequests({ send: () => {}, minIntervalMs: 2000, now: clock.read }),
+      maxLine: 0,
+      loginRequired: true,
+      ownerKickName: 'mclovinsp',
+      turnMs: 600_000,
+      now: clock.read,
+      credits,
+      monetization: { paidMode: true, freeTurns: 1, turnCost: 10, priorityCost: 25, extendCost: 10, extendMs: 300_000 },
+    });
+    const owner = { id: 'kick:1', name: 'mclovinsp' };
+    const p = presence.connect().playerId;
+    lobby.welcome(p, false, owner.id, null, owner.name);
+    expect(lobby.join(p, { name: owner.name, account: owner, origin: '1' })).toBeNull();
+
+    // Leave after 4 min: 6 min banked. Rejoining must claim it (balance back to 0), not leave it behind.
+    clock.advance(240_000);
+    lobby.leave(p);
+    expect(credits.bankedOf(owner.id)).toBe(360_000);
+    expect(lobby.join(p, { name: owner.name, account: owner, origin: '1' })).toBeNull();
+    expect(credits.bankedOf(owner.id)).toBe(0);
+    expect(session.snapshot().current!.endsAt - clock.now).toBe(360_000);
+
+    // Leaving again after 1 min banks only the 5 min left, instead of 6 + 5.
+    clock.advance(60_000);
+    lobby.leave(p);
+    expect(credits.bankedOf(owner.id)).toBe(300_000);
+  });
 });
