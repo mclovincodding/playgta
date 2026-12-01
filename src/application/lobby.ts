@@ -405,7 +405,8 @@ export class Lobby {
       }
       if (!usingBanked) {
         credits.addXp(creditKey, priority ? 75 : 50);
-        credits.grantPoints(creditKey, priority ? EARN.join.priorityPoints : EARN.join.points);
+        // The owner joins free, so join points would be a free-points hole.
+        if (!isOwner) credits.grantPoints(creditKey, priority ? EARN.join.priorityPoints : EARN.join.points);
       }
       this.#sendCredits(playerId);
     }

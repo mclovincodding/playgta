@@ -882,6 +882,8 @@ describe('Lobby', () => {
     // Owner joins free without follow/credits and chats with 'owner' badge.
     expect(lobby.join(pOwner, { name: 'mclovinsp', account: ownerAcc, origin: '1' })).toBeNull();
     expect(credits.freeUsedOf(ownerAcc.id, clock.now)).toBe(0);
+    // The owner joins free, so joining must not pay the +50 join points either.
+    expect(credits.pointsOf(ownerAcc.id)).toBe(0);
     lobby.chat(pOwner, { name: 'mclovinsp', account: ownerAcc, text: 'Salve' });
     expect(notifier.toAllLog.findLast((m) => m.type === 'chat')).toMatchObject({
       type: 'chat',
