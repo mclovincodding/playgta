@@ -116,7 +116,11 @@ function isCreditAccount(v: unknown): v is SavedCreditAccount {
     (v.boostDay === undefined || (typeof v.boostDay === 'number' && Number.isInteger(v.boostDay) && v.boostDay >= 0)) &&
     (v.boostUsedToday === undefined ||
       (typeof v.boostUsedToday === 'number' && Number.isInteger(v.boostUsedToday) && v.boostUsedToday >= 0)) &&
-    (v.bankedMs === undefined || isTime(v.bankedMs))
+    (v.bankedMs === undefined || isTime(v.bankedMs)) &&
+    [v.earnDay, v.likesToday, v.chatToday, v.watchPointsToday].every(
+      (n) => n === undefined || (typeof n === 'number' && Number.isInteger(n) && n >= 0),
+    ) &&
+    (v.lastChatPointAt === undefined || isTime(v.lastChatPointAt))
   );
 }
 

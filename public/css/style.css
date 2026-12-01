@@ -2031,6 +2031,30 @@ body > main:not(.shell) {
   color: #fff;
 }
 
+.pp-daily {
+  display: grid;
+  gap: 6px;
+  margin: 10px 0 4px;
+  padding: 0;
+  list-style: none;
+}
+
+.pp-daily li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05);
+  font-size: 0.9rem;
+}
+
+.pp-daily-note {
+  margin: 0 0 8px;
+  font-size: 0.75rem;
+  opacity: 0.7;
+}
+
 .pp-balance-line {
   margin: 0;
   font-size: 14px;

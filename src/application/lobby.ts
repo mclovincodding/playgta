@@ -4,6 +4,7 @@ import { type ControllerState, NEUTRAL_STATE } from '../domain/controller-state.
 import { cleanPlayerName } from '../domain/names.ts';
 import type { PauseReason, Player } from '../domain/turn-queue.ts';
 import type { CreditsStore } from './credits.ts';
+import { EARN, WATCH_MAX_STEP_MS } from './earn-config.ts';
 import type { KeyframeRequests } from './keyframe-requests.ts';
 import type { Account } from './login-sessions.ts';
 import { type OverlayState, overlayLine } from './overlay-state.ts';
@@ -130,6 +131,9 @@ export class Lobby {
   readonly #bidMeta = new Map<string, { origin: string; account: Account | null; name: string }>();
   readonly #lastChatAt = new Map<string, number>();
   readonly #lastLikeAt = new Map<string, number>();
+  /** Connected milliseconds not yet worth a watch-time block, per credit key (memory only). */
+  readonly #watchCarry = new Map<string, number>();
+  #lastWatchAt: number | null = null;
   readonly #playerAccounts = new Map<string, string | null>();
   readonly #ownerPlayers = new Set<string>();
   readonly #clientKeys = new Map<string, string>();
@@ -401,7 +405,7 @@ export class Lobby {
       }
       if (!usingBanked) {
         credits.addXp(creditKey, priority ? 75 : 50);
-        credits.grantPoints(creditKey, priority ? 75 : 50);
+        credits.grantPoints(creditKey, priority ? EARN.join.priorityPoints : EARN.join.points);
       }
       this.#sendCredits(playerId);
     }
@@ -660,7 +664,7 @@ export class Lobby {
     const creditKey = this.#creditKeyFor(playerId, request.account);
     if (credits) {
       credits.addXp(creditKey, 10);
-      credits.grantPoints(creditKey, 15);
+      credits.earnAction(creditKey, 'chat', now);
       this.#sendCredits(playerId);
     }
     const isOwner = this.isOwnerAccount(request.account) || this.#ownerPlayers.has(playerId);
@@ -687,7 +691,7 @@ export class Lobby {
     this.#lastLikeAt.set(playerId, now);
     this.#likes++;
     if (this.#o.credits) {
-      this.#o.credits.grantPoints(this.#creditKeyFor(playerId), 5);
+      this.#o.credits.earnAction(this.#creditKeyFor(playerId), 'like', now);
       this.#sendCredits(playerId);
     }
     this.#o.notifier.toAll({ type: 'likes', count: this.#likes });
@@ -766,7 +770,7 @@ export class Lobby {
         this.#votes.set(playerId, value);
         if (this.#o.credits && !this.#votedPointsForTurn.has(playerId)) {
           this.#votedPointsForTurn.add(playerId);
-          this.#o.credits.grantPoints(this.#creditKeyFor(playerId), 10);
+          this.#o.credits.grantPoints(this.#creditKeyFor(playerId), EARN.vote.points);
           this.#sendCredits(playerId);
         }
       }
@@ -866,6 +870,7 @@ export class Lobby {
   /** Once a second: presence, controller drop grace, turn rotation and flash auction settlement. */
   tick(): void {
     this.#o.presence.tick();
+    this.#accrueWatchTime();
     let changed = false;
     if (this.#controllerGrace) {
       const grace = this.#controllerGrace;
@@ -1156,6 +1161,40 @@ export class Lobby {
     if (!credits) return;
     const status = credits.statusOf(this.#creditKeyFor(playerId), monetization.freeTurns, this.#o.now());
     notifier.toPlayer(playerId, { type: 'credits', ...status });
+  }
+
+  /**
+   * Pays PlayPoints for time spent connected. Time is measured here (tick to tick, one credit key counted
+   * once however many tabs it has open), never reported by the client; a disconnected player earns
+   * nothing and loses the partial block. The daily cap lives in CreditsStore.earnWatch.
+   */
+  #accrueWatchTime(): void {
+    const credits = this.#o.credits;
+    if (!credits) return;
+    const now = this.#o.now();
+    const last = this.#lastWatchAt;
+    this.#lastWatchAt = now;
+    if (last === null) return;
+    const elapsed = Math.min(Math.max(0, now - last), WATCH_MAX_STEP_MS);
+
+    const connected = new Set<string>();
+    for (const playerId of this.#playerAccounts.keys()) {
+      if (this.#o.presence.isConnected(playerId)) connected.add(this.#creditKeyFor(playerId));
+    }
+    for (const key of this.#watchCarry.keys()) {
+      if (!connected.has(key)) this.#watchCarry.delete(key);
+    }
+    for (const key of connected) {
+      let carry = (this.#watchCarry.get(key) ?? 0) + elapsed;
+      const blocks = Math.floor(carry / EARN.watch.intervalMs);
+      if (blocks > 0) {
+        carry -= blocks * EARN.watch.intervalMs;
+        const { granted, capped } = credits.earnWatch(key, blocks, now);
+        if (granted > 0) this.#broadcastCreditsForKey(key);
+        if (capped) carry = 0;
+      }
+      this.#watchCarry.set(key, carry);
+    }
   }
 
   #broadcastCreditsForKey(creditKey: string): void {

@@ -1,4 +1,5 @@
 import { type ChatBadge, isChatBadge } from '../domain/chat.ts';
+import { EARN } from './earn-config.ts';
 
 /** Saved balance, loyalty points, boost limits, XP/level and badge for one player or account key. */
 export type SavedCreditAccount = {
@@ -16,6 +17,22 @@ export type SavedCreditAccount = {
   bankedMs?: number;
   kickFollower?: boolean;
   kickSub?: boolean;
+  earnDay?: number;
+  likesToday?: number;
+  chatToday?: number;
+  lastChatPointAt?: number;
+  watchPointsToday?: number;
+};
+
+/** Today's progress toward the daily PlayPoints caps (see EARN). */
+export type EarnProgress = {
+  likes: number;
+  likesCap: number;
+  chat: number;
+  chatCap: number;
+  nextChatAt: number;
+  watchPoints: number;
+  watchCap: number;
 };
 
 export type CreditProfile = {
@@ -31,6 +48,7 @@ export type CreditProfile = {
   bankedMs: number;
   kickFollower: boolean;
   kickSub: boolean;
+  earn: EarnProgress;
 };
 
 type AccountRecord = {
@@ -47,6 +65,11 @@ type AccountRecord = {
   bankedMs: number;
   kickFollower: boolean;
   kickSub: boolean;
+  earnDay: number;
+  likesToday: number;
+  chatToday: number;
+  lastChatPointAt: number;
+  watchPointsToday: number;
 };
 
 const DEFAULT_MAX_ACCOUNTS = 10_000;
@@ -65,6 +88,29 @@ const RESET_OFFSET_MS = -3 * 3_600_000;
 function dayIndex(now: number): number {
   // +DAY_MS keeps the index non-negative (freeDay -1 means "never") without moving the reset time.
   return Math.floor(Math.max(0, now + RESET_OFFSET_MS + DAY_MS) / DAY_MS);
+}
+
+/**
+ * True when nothing worth keeping is stored. The earn counters count: dropping them would reset the
+ * daily caps of an account that spent all its points.
+ */
+function isEmptyRecord(r: AccountRecord): boolean {
+  return (
+    r.balance === 0 &&
+    r.freeUsed === 0 &&
+    r.points === 0 &&
+    r.xp === 0 &&
+    r.badge === 'none' &&
+    !r.vip &&
+    r.lastBoostAt === 0 &&
+    r.bankedMs === 0 &&
+    !r.kickFollower &&
+    !r.kickSub &&
+    r.likesToday === 0 &&
+    r.chatToday === 0 &&
+    r.watchPointsToday === 0 &&
+    r.lastChatPointAt === 0
+  );
 }
 
 /**
@@ -139,6 +185,16 @@ export class CreditsStore {
     const bankedMs = record?.bankedMs ?? 0;
     const kickSub = Boolean(record?.kickSub);
     const kickFollower = Boolean(record?.kickFollower) || kickSub;
+    const fresh = record !== undefined && record.earnDay === today;
+    const earn: EarnProgress = {
+      likes: fresh ? record.likesToday : 0,
+      likesCap: EARN.like.dailyCap,
+      chat: fresh ? record.chatToday : 0,
+      chatCap: EARN.chat.dailyCap,
+      nextChatAt: record && record.lastChatPointAt > 0 ? record.lastChatPointAt + EARN.chat.cooldownMs : 0,
+      watchPoints: fresh ? record.watchPointsToday : 0,
+      watchCap: EARN.watch.dailyPointsCap,
+    };
     return {
       balance,
       freeRemaining,
@@ -152,6 +208,7 @@ export class CreditsStore {
       bankedMs,
       kickFollower,
       kickSub,
+      earn,
     };
   }
 
@@ -182,6 +239,58 @@ export class CreditsStore {
     const nextPoints = Math.max(0, current.points + amount);
     this.#write(key, { ...current, points: nextPoints });
     return nextPoints;
+  }
+
+  /**
+   * Awards the PlayPoints for one like or chat message, enforcing the daily cap (and, for chat, the gap
+   * since the last point-earning message). Returns the points granted: 0 when capped or too soon, in
+   * which case nothing is recorded and the next attempt is judged against the same state.
+   */
+  earnAction(key: string, source: 'like' | 'chat', now = Date.now()): number {
+    if (!key) return 0;
+    const rule = EARN[source];
+    const today = dayIndex(now);
+    const current = this.#record(key);
+    const fresh = current.earnDay === today;
+    const used = fresh ? (source === 'like' ? current.likesToday : current.chatToday) : 0;
+    if (used >= rule.dailyCap) return 0;
+    if (source === 'chat' && current.lastChatPointAt > 0 && now - current.lastChatPointAt < EARN.chat.cooldownMs) {
+      return 0;
+    }
+    const next: AccountRecord = fresh
+      ? { ...current }
+      : { ...current, earnDay: today, likesToday: 0, chatToday: 0, watchPointsToday: 0 };
+    next.points += rule.points;
+    if (source === 'like') {
+      next.likesToday = used + 1;
+    } else {
+      next.chatToday = used + 1;
+      next.lastChatPointAt = now;
+    }
+    this.#write(key, next);
+    return rule.points;
+  }
+
+  /**
+   * Awards "blocks" watch-time blocks (EARN.watch.points each) up to the daily cap. "capped" is true
+   * when no further block fits today, so the caller can stop accumulating time.
+   */
+  earnWatch(key: string, blocks: number, now = Date.now()): { granted: number; capped: boolean } {
+    if (!key || !Number.isFinite(blocks) || blocks <= 0) return { granted: 0, capped: false };
+    const { points, dailyPointsCap } = EARN.watch;
+    const today = dayIndex(now);
+    const current = this.#record(key);
+    const fresh = current.earnDay === today;
+    const earned = fresh ? current.watchPointsToday : 0;
+    const room = Math.max(0, Math.floor((dailyPointsCap - earned) / points));
+    const use = Math.min(Math.trunc(blocks), room);
+    if (use <= 0) return { granted: 0, capped: true };
+    const granted = use * points;
+    const base: AccountRecord = fresh
+      ? current
+      : { ...current, earnDay: today, likesToday: 0, chatToday: 0, watchPointsToday: 0 };
+    this.#write(key, { ...base, points: base.points + granted, watchPointsToday: earned + granted });
+    return { granted, capped: earned + granted + points > dailyPointsCap };
   }
 
   /** Attempts to deduct `cost` PlayPoints from `key`. */
@@ -283,6 +392,11 @@ export class CreditsStore {
       if (record.bankedMs > 0) entry.bankedMs = record.bankedMs;
       if (record.kickFollower) entry.kickFollower = true;
       if (record.kickSub) entry.kickSub = true;
+      if (record.earnDay > 0) entry.earnDay = record.earnDay;
+      if (record.likesToday > 0) entry.likesToday = record.likesToday;
+      if (record.chatToday > 0) entry.chatToday = record.chatToday;
+      if (record.lastChatPointAt > 0) entry.lastChatPointAt = record.lastChatPointAt;
+      if (record.watchPointsToday > 0) entry.watchPointsToday = record.watchPointsToday;
       items.push(entry);
     }
     return items;
@@ -306,21 +420,12 @@ export class CreditsStore {
       const bankedMs = Math.max(0, Math.trunc(entry.bankedMs ?? 0));
       const kickFollower = Boolean(entry.kickFollower);
       const kickSub = Boolean(entry.kickSub);
-      if (
-        balance === 0 &&
-        freeUsed === 0 &&
-        points === 0 &&
-        xp === 0 &&
-        badge === 'none' &&
-        !vip &&
-        lastBoostAt === 0 &&
-        bankedMs === 0 &&
-        !kickFollower &&
-        !kickSub
-      ) {
-        continue;
-      }
-      this.#accounts.set(entry.key, {
+      const earnDay = Math.max(0, Math.trunc(entry.earnDay ?? 0));
+      const likesToday = Math.max(0, Math.trunc(entry.likesToday ?? 0));
+      const chatToday = Math.max(0, Math.trunc(entry.chatToday ?? 0));
+      const lastChatPointAt = Math.max(0, Math.trunc(entry.lastChatPointAt ?? 0));
+      const watchPointsToday = Math.max(0, Math.trunc(entry.watchPointsToday ?? 0));
+      const record: AccountRecord = {
         balance,
         freeUsed,
         freeDay,
@@ -334,7 +439,14 @@ export class CreditsStore {
         bankedMs,
         kickFollower,
         kickSub,
-      });
+        earnDay,
+        likesToday,
+        chatToday,
+        lastChatPointAt,
+        watchPointsToday,
+      };
+      if (isEmptyRecord(record)) continue;
+      this.#accounts.set(entry.key, record);
     }
   }
 
@@ -354,24 +466,18 @@ export class CreditsStore {
         bankedMs: 0,
         kickFollower: false,
         kickSub: false,
+        earnDay: 0,
+        likesToday: 0,
+        chatToday: 0,
+        lastChatPointAt: 0,
+        watchPointsToday: 0,
       }
     );
   }
 
   #write(key: string, record: AccountRecord): void {
     this.#accounts.delete(key);
-    if (
-      record.balance === 0 &&
-      record.freeUsed === 0 &&
-      record.points === 0 &&
-      record.xp === 0 &&
-      record.badge === 'none' &&
-      !record.vip &&
-      record.lastBoostAt === 0 &&
-      record.bankedMs === 0 &&
-      !record.kickFollower &&
-      !record.kickSub
-    ) {
+    if (isEmptyRecord(record)) {
       this.#onChange();
       return;
     }

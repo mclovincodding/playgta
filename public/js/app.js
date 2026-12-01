@@ -124,6 +124,7 @@ const state = {
     vip: false,
     boostRemainingToday: 100,
     nextBoostAt: 0,
+    earn: { likes: 0, likesCap: 20, chat: 0, chatCap: 10, nextChatAt: 0, watchPoints: 0, watchCap: 180 },
   },
   chat: [],
   likes: 0,
@@ -279,6 +280,21 @@ function session(key, value) {
   return null;
 }
 
+/** Daily PlayPoints progress from the server; falls back to empty counters if the field is missing. */
+function readEarn(raw) {
+  const n = (value, fallback) => (Number.isFinite(value) ? value : fallback);
+  const e = raw && typeof raw === 'object' ? raw : {};
+  return {
+    likes: n(e.likes, 0),
+    likesCap: n(e.likesCap, 20),
+    chat: n(e.chat, 0),
+    chatCap: n(e.chatCap, 10),
+    nextChatAt: n(e.nextChatAt, 0),
+    watchPoints: n(e.watchPoints, 0),
+    watchCap: n(e.watchCap, 180),
+  };
+}
+
 // ---------- connection ----------
 
 function connect() {
@@ -414,6 +430,7 @@ function handle(message) {
         bankedMs: Number.isFinite(message.bankedMs) ? message.bankedMs : 0,
         kickFollower: Boolean(message.kickFollower),
         kickSub: Boolean(message.kickSub),
+        earn: readEarn(message.earn),
       };
       break;
     case 'credits-rejected':
@@ -729,6 +746,10 @@ function renderCredits() {
   if (priorityBalance) priorityBalance.textContent = `Seu saldo: ${balance} ${balance === 1 ? 'crédito' : 'créditos'}`;
   $('points-balance').textContent = String(points);
   $('pp-modal-balance').textContent = String(points);
+  const earn = state.credits.earn;
+  $('pp-likes').textContent = `${earn.likes}/${earn.likesCap}`;
+  $('pp-chat').textContent = `${earn.chat}/${earn.chatCap}`;
+  $('pp-watch').textContent = `${earn.watchPoints}/${earn.watchCap} pts`;
   const songButton = $('song-toggle');
   songButton.title = `Pedir música · R$ 3,00 ou ${songCost} pontos`;
   songButton.setAttribute('aria-label', songButton.title);
