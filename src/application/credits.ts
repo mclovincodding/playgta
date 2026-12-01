@@ -59,8 +59,12 @@ export function levelFromXp(xp: number): number {
   return 1 + Math.floor(Math.sqrt(Math.max(0, xp) / 100));
 }
 
+/** Free turns reset at 00:00 America/Sao_Paulo (UTC-3, no DST since 2019). */
+const RESET_OFFSET_MS = -3 * 3_600_000;
+
 function dayIndex(now: number): number {
-  return Math.floor(Math.max(0, now) / DAY_MS);
+  // +DAY_MS keeps the index non-negative (freeDay -1 means "never") without moving the reset time.
+  return Math.floor(Math.max(0, now + RESET_OFFSET_MS + DAY_MS) / DAY_MS);
 }
 
 /**

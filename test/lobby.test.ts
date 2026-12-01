@@ -741,7 +741,7 @@ describe('Lobby', () => {
     // Same day: second join needs credits.
     expect(lobby.join(a, { name: 'Ana', account: null, origin: '1' })).toBe('credits-required');
 
-    // Next UTC day (+24h): daily free turn renews automatically.
+    // Next day (+24h): daily free turn renews automatically.
     clock.advance(86_400_000);
     expect(lobby.join(a, { name: 'Ana', account: null, origin: '1' })).toBeNull();
     expect(credits.freeUsedOf(a, clock.now)).toBe(1);
