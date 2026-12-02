@@ -5166,3 +5166,25 @@ html.touch-full body {
     --tc-bumper-w: 54px;
   }
 }
+
+/* Opt-in latency overlay (?stats=1) */
+.latency-overlay {
+  position: fixed;
+  right: 8px;
+  bottom: 8px;
+  z-index: 9999;
+  max-width: 92vw;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.78);
+  color: #9fffa8;
+  font:
+    11px/1.35 ui-monospace,
+    Consolas,
+    monospace;
+}
+
+.latency-overlay pre {
+  margin: 0 0 6px;
+  white-space: pre-wrap;
+}
