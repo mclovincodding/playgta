@@ -1,5 +1,5 @@
 /** Types for stats-view.js, so tests import it type-safely. */
-export type PickedReports = { video: any; pair: any; local: any; remote: any };
+export type PickedReports = { video: any; audio: any; pair: any; local: any; remote: any };
 export type Snapshot = PickedReports & { at: number };
 
 export declare function pickReports(report: { forEach(cb: (r: any) => void): void }): PickedReports;
@@ -13,6 +13,8 @@ export declare function summarize(
   jitterBufferMs: number | null;
   decodeMs: number | null;
   processingMs: number | null;
+  audioKbps: number;
+  audioJitterBufferMs: number | null;
   rttMs: number | null;
   networkJitterMs: number | null;
   dropped: number;

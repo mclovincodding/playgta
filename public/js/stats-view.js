@@ -4,11 +4,12 @@ const num = (value) => (Number.isFinite(value) ? value : 0);
 
 /** Picks the reports that matter out of an RTCStatsReport (or any Map-like with forEach). */
 export function pickReports(report) {
-  const out = { video: null, pair: null, local: null, remote: null };
+  const out = { video: null, audio: null, pair: null, local: null, remote: null };
   const byId = new Map();
   report.forEach((r) => byId.set(r.id, r));
   report.forEach((r) => {
     if (r.type === 'inbound-rtp' && r.kind === 'video') out.video = r;
+    if (r.type === 'inbound-rtp' && r.kind === 'audio') out.audio = r;
     if (r.type === 'candidate-pair' && (r.state === 'succeeded' || r.nominated) && r.nominated !== false) {
       if (!out.pair || r.nominated) out.pair = r;
     }
@@ -32,12 +33,18 @@ export function summarize(prev, cur) {
   const decoded = num(b.framesDecoded) - num(a.framesDecoded);
   const ms = (field, count) => (count > 0 ? ((num(b[field]) - num(a[field])) / count) * 1000 : null);
   const pair = cur.pair ?? {};
+  const aa = prev.audio ?? {};
+  const ab = cur.audio ?? {};
+  const audioEmitted = num(ab.jitterBufferEmittedCount) - num(aa.jitterBufferEmittedCount);
   return {
     fps: decoded / seconds,
     kbps: ((num(b.bytesReceived) - num(a.bytesReceived)) * 8) / seconds / 1000,
     jitterBufferMs: ms('jitterBufferDelay', emitted),
     decodeMs: ms('totalDecodeTime', decoded),
     processingMs: ms('totalProcessingDelay', decoded),
+    audioKbps: ((num(ab.bytesReceived) - num(aa.bytesReceived)) * 8) / seconds / 1000,
+    audioJitterBufferMs:
+      audioEmitted > 0 ? ((num(ab.jitterBufferDelay) - num(aa.jitterBufferDelay)) / audioEmitted) * 1000 : null,
     rttMs: pair.currentRoundTripTime === undefined ? null : pair.currentRoundTripTime * 1000,
     networkJitterMs: b.jitter === undefined ? null : b.jitter * 1000,
     dropped: num(b.framesDropped),

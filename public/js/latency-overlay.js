@@ -56,6 +56,7 @@ export function startLatencyOverlay({ video, getSession, getPingMs, isController
         `jitter buf  ${fmt(s.jitterBufferMs)} ms   net jitter ${fmt(s.networkJitterMs)} ms`,
         `decode      ${fmt(s.decodeMs)} ms   processing ${fmt(s.processingMs)} ms`,
         `video       ${s.width}x${s.height} @ ${fmt(s.fps, 0)} fps  ${fmt(s.kbps / 1000)} Mbit/s`,
+        `audio       ${fmt(s.audioKbps, 0)} kbit/s   jitter buf ${fmt(s.audioJitterBufferMs)} ms`,
         `dropped ${s.dropped}  lost ${s.lost}  nack ${s.nack}  pli ${s.pli}`,
       ].join('\n');
       window.playgtaLatency = s;

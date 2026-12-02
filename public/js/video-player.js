@@ -2,7 +2,30 @@
 
 const ICE_GATHERING_TIMEOUT_MS = 2000;
 /** Keep the browser's target buffer short for interactive console play. */
-const PLAYOUT_BUFFER_MS = 50;
+const DEFAULT_PLAYOUT_BUFFER_MS = 0;
+
+/** ?jb=<ms> overrides the buffer target for latency experiments (see the ?stats=1 overlay). */
+function playoutBufferMs() {
+  const asked = Number(new URLSearchParams(globalThis.location?.search).get('jb'));
+  const given = new URLSearchParams(globalThis.location?.search).has('jb');
+  return given && Number.isFinite(asked) && asked >= 0 ? asked : DEFAULT_PLAYOUT_BUFFER_MS;
+}
+
+/**
+ * Chrome lip-syncs audio and video that share a stream id, and with Opus buffering it holds the
+ * picture back by about 50 ms to match. Giving the audio its own stream id drops that coupling;
+ * a console game barely notices audio running a few frames ahead. `?sync=1` keeps them tied.
+ */
+export function decoupleAudio(sdp) {
+  const parts = sdp.split(/(?=^m=)/m);
+  return parts
+    .map((part) =>
+      part.startsWith('m=audio')
+        ? part.replace(/(a=msid:)(\S+)/g, '$1$2-audio').replace(/(a=ssrc:\d+ (?:msid|mslabel):)(\S+)/g, '$1$2-audio')
+        : part,
+    )
+    .join('');
+}
 
 /** Resolves once ICE gathering is done (or after a short timeout: what we have is enough). */
 function iceGatheringDone(connection) {
@@ -28,7 +51,9 @@ export class WhepSession {
     this.connection = new RTCPeerConnection({ iceServers });
     for (const kind of kinds) this.connection.addTransceiver(kind, { direction: 'recvonly' });
     this.connection.addEventListener('track', (event) => {
-      if ('jitterBufferTarget' in event.receiver) event.receiver.jitterBufferTarget = PLAYOUT_BUFFER_MS;
+      const ms = playoutBufferMs();
+      if ('jitterBufferTarget' in event.receiver) event.receiver.jitterBufferTarget = ms;
+      if ('playoutDelayHint' in event.receiver) event.receiver.playoutDelayHint = ms / 1000;
       onTrack(event.track);
     });
     this.connection.addEventListener('connectionstatechange', () => {
@@ -47,7 +72,9 @@ export class WhepSession {
       body: this.connection.localDescription.sdp,
     });
     if (response.status === 201) {
-      await this.connection.setRemoteDescription({ type: 'answer', sdp: await response.text() });
+      const answer = await response.text();
+      const keepSync = new URLSearchParams(globalThis.location?.search).has('sync');
+      await this.connection.setRemoteDescription({ type: 'answer', sdp: keepSync ? answer : decoupleAudio(answer) });
     }
     return response.status;
   }

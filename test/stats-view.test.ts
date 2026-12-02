@@ -3,6 +3,7 @@ import { frameDiff, median, pickReports, summarize } from '../public/js/stats-vi
 
 const snap = (at: number, video: object, pair: object = { currentRoundTripTime: 0.012 }) => ({
   at,
+  audio: null,
   video,
   pair,
   local: { candidateType: 'host', protocol: 'udp' },
@@ -69,5 +70,29 @@ describe('stats-view', () => {
     expect(median([1, 2, 3, 4])).toBe(2.5);
     expect(median([])).toBeNull();
     expect(frameDiff([0, 0, 0, 255, 0, 0, 0, 255], [30, 0, 0, 255, 0, 0, 0, 255])).toBe(5);
+  });
+});
+
+describe('decoupleAudio', () => {
+  it('gives the audio its own stream id and leaves the video alone', async () => {
+    const { decoupleAudio } = await import('../public/js/video-player.js');
+    const sdp = [
+      'v=0',
+      'm=video 9 UDP/TLS/RTP/SAVPF 108',
+      'a=ssrc:1 msid:mediamtx video',
+      'a=ssrc:1 mslabel:mediamtx',
+      'a=msid:mediamtx video',
+      'm=audio 9 UDP/TLS/RTP/SAVPF 111',
+      'a=ssrc:2 msid:mediamtx audio',
+      'a=ssrc:2 mslabel:mediamtx',
+      'a=msid:mediamtx audio',
+      '',
+    ].join('\r\n');
+    const out = decoupleAudio(sdp).split('\r\n');
+    expect(out).toContain('a=msid:mediamtx video');
+    expect(out).toContain('a=ssrc:1 mslabel:mediamtx');
+    expect(out).toContain('a=msid:mediamtx-audio audio');
+    expect(out).toContain('a=ssrc:2 msid:mediamtx-audio audio');
+    expect(out).toContain('a=ssrc:2 mslabel:mediamtx-audio');
   });
 });
