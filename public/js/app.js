@@ -2,6 +2,7 @@
 import { createDualSenseView } from './dualsense.js';
 import { startInput } from './input.js';
 import { layoutFor } from './keymap.js';
+import { startLatencyOverlay } from './latency-overlay.js';
 import { formatClock, reconnectDelay, turnLeftMs, videoEligible } from './line-view.js';
 import { createTouchControls } from './touch-controls.js';
 import { TOUCH_FLAG_KEY, touchFlag } from './touch-pad.js';
@@ -2032,11 +2033,24 @@ function setUpTouch() {
   return createTouchControls({ stage: $('screen'), unmute: $('unmute'), onInterrupt: () => state.releaseInput() });
 }
 
+/** ?stats=1 turns the latency overlay on (remembered), ?stats=0 off. */
+function statsFlag() {
+  const asked = new URLSearchParams(location.search).get('stats');
+  try {
+    if (asked === '1') localStorage.setItem('playgta.stats', '1');
+    if (asked === '0') localStorage.removeItem('playgta.stats');
+    return localStorage.getItem('playgta.stats') === '1';
+  } catch {
+    return asked === '1';
+  }
+}
+
 // ---------- boot ----------
 
 async function boot() {
   // Before anything rewrites the address: ?touch= is read from it.
   const touch = setUpTouch();
+  const statsEnabled = statsFlag();
   state.config = await fetch('/config.json')
     .then((r) => r.json())
     .catch(() => ({}));
@@ -2125,6 +2139,15 @@ async function boot() {
   state.touch = touch;
   render();
   connect();
+  if (statsEnabled) {
+    startLatencyOverlay({
+      video: $('live'),
+      getSession: () => video.session,
+      getPingMs: () => state.pingMs,
+      isController: isActiveController,
+      send,
+    });
+  }
   const inputCtrl = startInput({
     active: isActiveController,
     send,
