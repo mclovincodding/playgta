@@ -1,4 +1,4 @@
-// Keyboard, mouse and gamepad sampling, encoded into the 15-byte frame the server expects.
+// Keyboard, mouse, gamepad and touch sampling, encoded into the 15-byte frame the server expects.
 import { encodeInput } from './input-codec.js';
 import { isLayoutKey, mapKeys, PAD_BUTTONS } from './keymap.js';
 import { MouseLook } from './mouse-look.js';
@@ -26,9 +26,10 @@ const stronger = (a, b) => (Math.hypot(b[0], b[1]) > Math.hypot(a[0], a[1]) ? b 
 
 /**
  * Merges the keyboard and mouse (already mapped by the layout) with the first connected gamepad
- * into { buttons, triggers, sticks }. The gamepad is read the same way whatever the layout.
+ * and the touch controls (`touched`, or undefined without them) into { buttons, triggers, sticks }.
+ * The gamepad is read the same way whatever the layout.
  */
-function sample(keys, mouse) {
+export function sampleInput(keys, mouse, touched) {
   const buttons = { ...keys.buttons };
   const triggers = { l2: 0, r2: 0 };
   let left = [keys.sticks.lx, keys.sticks.ly];
@@ -41,6 +42,11 @@ function sample(keys, mouse) {
     for (const [name, index] of Object.entries(TRIGGERS)) triggers[name] = pad.buttons[index]?.value ?? 0;
     left = stronger(left, deadzone(pad.axes[0] ?? 0, pad.axes[1] ?? 0));
     right = stronger(right, deadzone(pad.axes[2] ?? 0, pad.axes[3] ?? 0));
+  }
+  if (touched) {
+    for (const name of touched.buttons) buttons[name] = true;
+    left = stronger(left, touched.left);
+    right = stronger(right, touched.right);
   }
   for (const name of Object.keys(triggers)) if (buttons[name]) triggers[name] ||= 1;
   return { buttons, triggers, sticks: { lx: left[0], ly: left[1], rx: right[0], ry: right[1] } };
@@ -63,14 +69,16 @@ function lockPointer(element) {
 /**
  * Starts sampling. `active()` says whether this page is in control (only then are frames sent);
  * `send(frame)` delivers an ArrayBuffer. `layout` comes from keymap.js. With a mouse-look layout,
- * clicking `screen` locks the pointer to it. `onDrivingChange(on)` reports the driving toggle.
- * `onState(state)` fires on state changes (live when active, local preview while waiting).
+ * clicking `screen` locks the pointer to it. `touch` is the on-screen controls, if the page has
+ * them. `onDrivingChange(on)` reports the driving toggle. `onState(state)` fires on state changes
+ * (live when active, local preview while waiting). Returns `{ release, setSensitivity }`.
  */
 export function startInput({
   active,
   send,
   layout,
   screen,
+  touch = null,
   sensitivity = 1,
   onDrivingChange = () => {},
   onState = () => {},
@@ -112,6 +120,7 @@ export function startInput({
     look.reset();
     lastPreviewFrame = null;
     onState({ buttons: {}, triggers: { l2: 0, r2: 0 }, sticks: { lx: 0, ly: 0, rx: 0, ry: 0 } });
+    touch?.reset();
     if (active()) send(encodeInput({}));
     lastFrame = null;
   };
@@ -119,10 +128,11 @@ export function startInput({
   document.addEventListener('visibilitychange', () => document.hidden && releaseAll());
 
   screen?.addEventListener('click', (event) => {
-    if (!active() || event.target.closest('button, a')) return;
-    screen.focus({ preventScroll: true });
+    if (!active() || event.target?.closest?.('button, a')) return;
+    screen.focus?.({ preventScroll: true });
     // The click that locks the pointer is not a game click: mouse buttons count only once locked.
-    if (layout.mouseLook && !locked()) lockPointer(screen);
+    // A tap on the touch controls clicks the screen too: the pointer is not theirs to lock.
+    if (layout.mouseLook && !locked() && !touch?.active()) lockPointer(screen);
   });
 
   if (layout.mouseLook && screen) {
@@ -149,7 +159,7 @@ export function startInput({
     const now = performance.now();
     const keys = mapKeys(layout, latch.held(now), { driving: isActive && driving });
     const mouse = isActive && locked() ? look.sample(now) : [0, 0];
-    const sampled = sample(keys, mouse);
+    const sampled = sampleInput(keys, mouse, touch?.sample(now));
     const frame = encodeInput(sampled);
     if (!sameFrame(frame, lastPreviewFrame)) {
       lastPreviewFrame = frame;
@@ -171,6 +181,7 @@ export function startInput({
   }, POLL_MS);
 
   return {
+    release: releaseAll,
     setSensitivity(scale) {
       look.setSensitivity(scale);
     },

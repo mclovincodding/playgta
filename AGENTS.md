@@ -91,8 +91,9 @@ When a user asks you to install or run this on their machine, follow `docs/setup
 - Files in `chiaki/` are AGPL-3.0 and are patches against a pinned chiaki-ng commit: keep them
   applying cleanly (`git apply --check`) and do not move MIT code into them.
 - Keep the server game-agnostic: no game names, art or game-specific logic. Game-tuned controls
-  live only in the page's keyboard layouts (`public/js/keymap.js`, chosen with `KEYBOARD_LAYOUT`),
-  next to the `generic` one.
+  live only in the page: the keyboard layouts (`public/js/keymap.js`, chosen with
+  `KEYBOARD_LAYOUT`, next to the `generic` one) and the touch camera table (`GAME_CAMERA` in
+  `public/js/touch-pad.js`).
 - The backend is the product; `public/` stays a minimal reference client. A change to a WebSocket
   message, the input frame or the admin API must update `docs/protocol.md`.
 - Security-sensitive spots: the admin gate and client identity (`src/adapters/http/client-origin.ts`,

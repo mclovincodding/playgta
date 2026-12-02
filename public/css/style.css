@@ -4653,3 +4653,516 @@ body > main:not(.shell) {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* ---------- on-screen touch controls and their full-window play view (touch-controls.js) ----------
+   Every selector here needs an element or class only those controls add. Colours are their own. */
+
+/* The page behind the play view stays put. */
+html.touch-full,
+html.touch-full body {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+#screen.screen--touch-full {
+  /* Sizes follow the shorter side, so everything still fits with the browser bars showing. Here and
+     not on .touch-controls because the video status, its sibling, keeps clear of the controls with them. */
+  --tc-top: max(6px, env(safe-area-inset-top, 0px));
+  --tc-bottom: max(8px, env(safe-area-inset-bottom, 0px));
+  --tc-left: max(12px, env(safe-area-inset-left, 0px));
+  --tc-right: max(12px, env(safe-area-inset-right, 0px));
+  --tc-ring: clamp(96px, 31vmin, 124px);
+  --tc-face: clamp(40px, 13vmin, 54px);
+  --tc-dpad: clamp(38px, 12vmin, 48px);
+  --tc-lift: clamp(4px, 3vmin, 16px); /* between a stick and the cross or diamond above it */
+  --tc-bumper-w: clamp(58px, 17vmin, 68px);
+  --tc-bumper-h: clamp(38px, 10.5vmin, 42px);
+  --tc-trigger-w: calc(var(--tc-bumper-w) + 12px);
+  --tc-trigger-h: calc(var(--tc-bumper-h) + 6px);
+  --tc-pill-w: 56px;
+  --tc-pill-h: 40px;
+  --tc-pill-gap: 10px;
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 1000;
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  margin: 0;
+  overflow: hidden;
+  aspect-ratio: auto;
+  background: #000;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+#screen.screen--touch-full video,
+#screen.screen--touch-full canvas {
+  object-fit: contain;
+}
+
+/* The video's own status line sits at the bottom, between the two stick corners. */
+#screen.screen--touch-full #video-status {
+  inset: auto auto var(--tc-bottom) 50%;
+  transform: translateX(-50%);
+  z-index: 2; /* over the controls */
+  width: max-content;
+  box-sizing: border-box;
+  pointer-events: none;
+  text-align: center;
+  border-radius: 12px;
+  background: rgba(14, 15, 24, 0.7);
+  font:
+    600 13px/1.3 system-ui,
+    sans-serif;
+  max-width: calc(
+    100% - 2 * (max(var(--tc-left), var(--tc-right)) + var(--tc-ring) + var(--tc-pill-gap) + var(--tc-pill-w) + 12px)
+  );
+}
+
+.touch-controls {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  touch-action: none;
+}
+.touch-zone {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 50%;
+  touch-action: none;
+}
+.touch-zone--left {
+  left: 0;
+}
+.touch-zone--right {
+  right: 0;
+}
+
+/* One look for everything: thin light outline, translucent dark fill, condensed bold label. */
+.touch-button,
+.touch-tool {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  cursor: pointer;
+  border: 1.5px solid rgba(255, 255, 255, 0.58);
+  border-radius: 999px;
+  background: rgba(14, 15, 24, 0.4);
+  color: #fff;
+  font:
+    700 17px/1 'Avenir Next Condensed',
+    'Roboto Condensed',
+    'HelveticaNeue-CondensedBold',
+    sans-serif-condensed,
+    'Arial Narrow',
+    system-ui,
+    sans-serif;
+  font-stretch: condensed;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.touch-button {
+  pointer-events: auto;
+}
+.touch-button svg,
+.touch-tool svg {
+  pointer-events: none;
+}
+.touch-button[data-button='cross'] {
+  color: #8fbcff;
+}
+.touch-button[data-button='circle'] {
+  color: #ff8f8f;
+}
+.touch-button[data-button='square'] {
+  color: #f5a3e0;
+}
+.touch-button[data-button='triangle'] {
+  color: #6fe6bd;
+}
+/* Pressed: the button fills up and its label turns dark. After the colours, so it wins over them. */
+.touch-controls .touch-button.is-pressed {
+  background: rgba(255, 255, 255, 0.9);
+  border-color: #fff;
+  color: #14152b;
+  transform: scale(0.94);
+}
+
+/* The gaps inside a group belong to the zone under it. */
+.touch-group {
+  position: absolute;
+  pointer-events: none;
+}
+
+/* Top corners: bumper at the outer edge, the bigger trigger inwards, rounded on its outer top. */
+.touch-group--shoulders-left,
+.touch-group--shoulders-right {
+  top: var(--tc-top);
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.touch-group--shoulders-left {
+  left: var(--tc-left);
+}
+.touch-group--shoulders-right {
+  right: var(--tc-right);
+}
+.touch-button[data-button='l1'],
+.touch-button[data-button='r1'] {
+  width: var(--tc-bumper-w);
+  height: var(--tc-bumper-h);
+  border-radius: 10px;
+}
+.touch-button[data-button='l2'],
+.touch-button[data-button='r2'] {
+  width: var(--tc-trigger-w);
+  height: var(--tc-trigger-h);
+}
+.touch-button[data-button='l2'] {
+  border-radius: 24px 11px;
+}
+.touch-button[data-button='r2'] {
+  border-radius: 11px 24px;
+}
+
+/* D-pad: a cross above the left stick. */
+.touch-group--dpad {
+  left: var(--tc-left);
+  bottom: calc(var(--tc-bottom) + var(--tc-ring) + var(--tc-lift));
+  display: grid;
+  grid-template: repeat(3, var(--tc-dpad)) / repeat(3, var(--tc-dpad));
+}
+.touch-group--dpad .touch-button {
+  place-self: center;
+  width: calc(100% - 2px);
+  height: calc(100% - 2px);
+  border-radius: 10px;
+}
+.touch-group--dpad svg {
+  width: 52%;
+  height: 52%;
+}
+.touch-group--dpad [data-button='up'] {
+  grid-area: 1 / 2;
+}
+.touch-group--dpad [data-button='left'] {
+  grid-area: 2 / 1;
+}
+.touch-group--dpad [data-button='right'] {
+  grid-area: 2 / 3;
+}
+.touch-group--dpad [data-button='down'] {
+  grid-area: 3 / 2;
+}
+
+/* Face buttons: a diamond above the right stick. */
+.touch-group--face {
+  right: var(--tc-right);
+  bottom: calc(var(--tc-bottom) + var(--tc-ring) + var(--tc-lift));
+  display: grid;
+  grid-template: repeat(3, var(--tc-face)) / repeat(3, var(--tc-face));
+}
+.touch-group--face .touch-button {
+  width: 100%;
+  height: 100%;
+}
+.touch-group--face svg {
+  width: 56%;
+  height: 56%;
+}
+.touch-group--face [data-button='triangle'] {
+  grid-area: 1 / 2;
+}
+.touch-group--face [data-button='square'] {
+  grid-area: 2 / 1;
+}
+.touch-group--face [data-button='circle'] {
+  grid-area: 2 / 3;
+}
+.touch-group--face [data-button='cross'] {
+  grid-area: 3 / 2;
+}
+
+/* Small pills on the inner side of each stick: Map on the left, R3 facing it. */
+.touch-group--pills-left,
+.touch-group--pills-right {
+  bottom: var(--tc-bottom);
+  display: flex;
+}
+.touch-group--pills-left {
+  left: calc(var(--tc-left) + var(--tc-ring) + var(--tc-pill-gap));
+}
+.touch-group--pills-right {
+  right: calc(var(--tc-right) + var(--tc-ring) + var(--tc-pill-gap));
+}
+.touch-group--pills-left .touch-button,
+.touch-group--pills-right .touch-button {
+  width: var(--tc-pill-w);
+  height: var(--tc-pill-h);
+  font-size: 14px;
+}
+
+/* L3, left of the face buttons at the height of cross: under the right thumb, so the left one
+   keeps walking. */
+.touch-group--pill-l3 {
+  right: calc(var(--tc-right) + 3 * var(--tc-face) + 2px);
+  bottom: calc(var(--tc-bottom) + var(--tc-ring) + var(--tc-lift));
+}
+.touch-group--pill-l3 .touch-button {
+  width: var(--tc-face);
+  height: var(--tc-face);
+  font-size: 14px;
+  border-color: #e6ffa3;
+  color: #e6ffa3;
+}
+
+/* Sticks: a ring with four tick marks and a knob that follows the thumb. */
+.touch-stick {
+  position: absolute;
+  bottom: var(--tc-bottom);
+  box-sizing: border-box;
+  width: var(--tc-ring);
+  height: var(--tc-ring);
+  border: 1.5px solid rgba(255, 255, 255, 0.55);
+  border-radius: 50%;
+  background: rgba(14, 15, 24, 0.26);
+  pointer-events: none;
+  touch-action: none;
+}
+.touch-stick--left {
+  left: var(--tc-left);
+}
+.touch-stick--right {
+  right: var(--tc-right);
+  pointer-events: auto;
+  cursor: pointer;
+}
+/* A thumb that lands just outside the right ring still gets the stick. */
+.touch-stick--right::after {
+  content: '';
+  position: absolute;
+  inset: -8px;
+  border-radius: 50%;
+}
+.touch-stick::before {
+  --tc-tick: linear-gradient(rgba(255, 255, 255, 0.65), rgba(255, 255, 255, 0.65));
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  pointer-events: none;
+  background:
+    var(--tc-tick) 50% 6% / 2px 5px no-repeat,
+    var(--tc-tick) 50% 94% / 2px 5px no-repeat,
+    var(--tc-tick) 6% 50% / 5px 2px no-repeat,
+    var(--tc-tick) 94% 50% / 5px 2px no-repeat;
+}
+.touch-stick__knob {
+  /* --tc-push-x/y: -1..1, set while held. In % of the knob, so the travel grows with the ring. */
+  --tc-push-x: 0;
+  --tc-push-y: 0;
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 52%;
+  height: 52%;
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  transform: translate(calc(-50% + var(--tc-push-x) * 68%), calc(-50% + var(--tc-push-y) * 68%));
+  border: 1.5px solid rgba(255, 255, 255, 0.62);
+  border-radius: 50%;
+  background: rgba(60, 62, 78, 0.55);
+  color: #fff;
+  font:
+    700 17px/1 'Avenir Next Condensed',
+    'Roboto Condensed',
+    'HelveticaNeue-CondensedBold',
+    sans-serif-condensed,
+    'Arial Narrow',
+    system-ui,
+    sans-serif;
+  font-stretch: condensed;
+  letter-spacing: 0.03em;
+}
+.touch-stick.is-held {
+  border-color: #fff;
+}
+.touch-stick.is-held .touch-stick__knob {
+  background: rgba(255, 255, 255, 0.9);
+  border-color: #fff;
+  color: #14152b;
+}
+
+.touch-tool {
+  position: absolute;
+  top: var(--tc-top);
+  width: 44px;
+  height: 44px;
+  font-size: 17px;
+}
+.touch-tool--exit {
+  left: calc(var(--tc-left) + var(--tc-bumper-w) + var(--tc-trigger-w) + 20px);
+}
+/* Camera speed: beside the leave button. */
+.touch-tool--camera {
+  left: calc(var(--tc-left) + var(--tc-bumper-w) + var(--tc-trigger-w) + 72px);
+  width: 56px;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.touch-tool--sound {
+  right: calc(var(--tc-right) + var(--tc-bumper-w) + var(--tc-trigger-w) + 20px);
+  background: rgba(255, 255, 255, 0.85);
+}
+
+/* Turn clock and warnings: under the row of tools, never taking a touch. */
+.touch-status {
+  position: absolute;
+  top: calc(var(--tc-top) + 50px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: min(46ch, 60%);
+  box-sizing: border-box;
+  margin: 0;
+  padding: 4px 12px;
+  border-radius: 14px;
+  pointer-events: none;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  background: rgba(14, 15, 24, 0.6);
+  color: #fff;
+  font:
+    600 13px/1.35 system-ui,
+    -apple-system,
+    sans-serif;
+}
+.touch-status:empty {
+  display: none;
+}
+
+.touch-rotate {
+  display: none;
+}
+
+/* Left the play view during the turn: the way back, wherever the page is scrolled. */
+.touch-back {
+  position: fixed;
+  left: 50%;
+  bottom: max(16px, env(safe-area-inset-bottom, 0px));
+  z-index: 1000;
+  transform: translateX(-50%);
+  min-height: 48px;
+  padding: 0 22px;
+  white-space: nowrap;
+  cursor: pointer;
+  border: 0;
+  border-radius: 999px;
+  background: #e6ffa3;
+  color: #14152b;
+  font:
+    700 15px/1.2 system-ui,
+    -apple-system,
+    sans-serif;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5);
+}
+
+/* Portrait: picture on top, the whole pad stacked in the lower part, and a nudge to rotate. */
+@media (orientation: portrait) {
+  #screen.screen--touch-full {
+    --tc-ring: 108px;
+    --tc-lift: clamp(8px, 4vmin, 16px);
+    --tc-pill-w: 52px;
+    --tc-pill-gap: 8px;
+    --tc-shoulders-bottom: calc(var(--tc-bottom) + var(--tc-ring) + var(--tc-lift) + 3 * var(--tc-face) + 8px);
+    --tc-cluster: calc(var(--tc-shoulders-bottom) + var(--tc-trigger-h)); /* height of the whole pad */
+  }
+  #screen.screen--touch-full video,
+  #screen.screen--touch-full canvas {
+    object-position: 50% 12%;
+  }
+  .touch-tool--exit {
+    left: var(--tc-left);
+  }
+  .touch-tool--camera {
+    left: calc(var(--tc-left) + 52px);
+  }
+  .touch-tool--sound {
+    right: var(--tc-right);
+  }
+  .touch-group--shoulders-left,
+  .touch-group--shoulders-right {
+    top: auto;
+    bottom: var(--tc-shoulders-bottom);
+    align-items: flex-end;
+  }
+  #screen.screen--touch-full #video-status {
+    bottom: calc(var(--tc-cluster) + 44px);
+    max-width: calc(100% - 32px);
+  }
+  .touch-status {
+    max-width: calc(100% - 32px);
+  }
+  .touch-rotate {
+    position: absolute;
+    bottom: calc(var(--tc-cluster) + 6px);
+    left: 50%;
+    transform: translateX(-50%);
+    display: block;
+    width: max-content;
+    max-width: calc(100% - 32px);
+    box-sizing: border-box;
+    margin: 0;
+    padding: 6px 14px;
+    border-radius: 999px;
+    pointer-events: none;
+    text-align: center;
+    background: rgba(255, 255, 255, 0.14);
+    color: #fff;
+    font:
+      600 12px/1.3 system-ui,
+      -apple-system,
+      sans-serif;
+  }
+}
+
+/* Short portrait (small phone with the browser bars): a smaller pad, so it stays below the picture. */
+@media (orientation: portrait) and (max-height: 700px) {
+  #screen.screen--touch-full {
+    --tc-ring: 100px;
+    --tc-face: 44px;
+    --tc-dpad: 38px;
+    --tc-lift: 6px;
+    --tc-bumper-h: 38px;
+  }
+  #screen.screen--touch-full video,
+  #screen.screen--touch-full canvas {
+    object-position: 50% 0;
+  }
+}
+
+/* The narrowest phones. */
+@media (orientation: portrait) and (max-width: 359px) {
+  #screen.screen--touch-full {
+    --tc-ring: 96px;
+    --tc-face: 40px;
+    --tc-pill-w: 46px;
+    --tc-pill-gap: 6px;
+    --tc-bumper-w: 54px;
+  }
+}

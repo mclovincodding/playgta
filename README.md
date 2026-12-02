@@ -17,7 +17,7 @@
   <a href="#disclaimer">Disclaimer</a>
 </p>
 
-PlayGTA puts your PlayStation online behind a first-come line. Visitors open a web page and join the line. When their turn comes, the controller is theirs: they see the console in real time and play with their keyboard or gamepad. Everyone else watches the live stream on Kick.
+PlayGTA puts your PlayStation online behind a first-come line. Visitors open a web page and join the line. When their turn comes, the controller is theirs: they see the console in real time and play with their keyboard, a gamepad or their phone's touch screen. Everyone else watches the live stream on Kick.
 
 It works with any game your console can stream over Remote Play. A few things are tuned for GTA VI, like the default keyboard and mouse controls; `KEYBOARD_LAYOUT=generic` switches to a plain button layout for other games.
 
@@ -103,7 +103,7 @@ Now it is. The fun part was never our PS5. It was the plumbing: a fair line, low
 
 ## How it works
 
-Visitors join a line. The player at the front controls the console with a gamepad or the keyboard, sees low-latency WebRTC video and gets a timed turn; idle players lose it. Everyone else watches the restream.
+Visitors join a line. The player at the front controls the console with a gamepad, the keyboard or on-screen touch controls, sees low-latency WebRTC video and gets a timed turn; idle players lose it. Everyone else watches the restream.
 
 ```mermaid
 flowchart LR
@@ -172,6 +172,8 @@ Clone the repository, open Claude Code, Codex or any coding agent in it, and pas
 ### Controls
 
 The default keyboard and mouse controls follow GTA's PC layout: WASD to move, the mouse to look, right click to aim, left click to shoot, and G to switch W and S to gas and brake while driving. Any gamepad works too. The full table is in the [setup guide](docs/setup.md#10-controls), and `KEYBOARD_LAYOUT=generic` switches to a plain button layout for other games.
+
+On a phone or tablet, no gamepad is needed: during your turn the video fills the window with two sticks, a d-pad and the pad's buttons (never PS or Create). `?touch=0` turns this off. Details in [touch controls](docs/setup.md#touch-controls).
 
 ### Managing the line
 

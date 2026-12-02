@@ -3,6 +3,8 @@ import { createDualSenseView } from './dualsense.js';
 import { startInput } from './input.js';
 import { layoutFor } from './keymap.js';
 import { formatClock, reconnectDelay, turnLeftMs, videoEligible } from './line-view.js';
+import { createTouchControls } from './touch-controls.js';
+import { TOUCH_FLAG_KEY, touchFlag } from './touch-pad.js';
 import { StallWatch, WhepSession } from './video-player.js';
 
 const VIDEO_RETRY_MS = { offline: 3000, full: 10_000, error: 5000 };
@@ -138,6 +140,10 @@ const state = {
   wasConfirmPending: false,
   localConfirmed: false,
   controllerAlert: null,
+  /** The on-screen touch controls, or null when they are turned off. */
+  touch: null,
+  /** From startInput: releases everything the player holds. */
+  releaseInput: () => {},
 };
 
 const isController = () => state.myId !== null && state.queue.current?.id === state.myId;
@@ -1253,6 +1259,18 @@ function tick() {
   } else {
     state.queueAlertNotified = false;
   }
+  renderTouch(turn);
+}
+
+/** The touch controls show during your turn, and give way to a physical gamepad. */
+function renderTouch(turn) {
+  const { touch } = state;
+  if (!touch) return;
+  const padConnected = [...(navigator.getGamepads?.() ?? [])].some((pad) => pad?.connected);
+  touch.update({ controlling: isActiveController(), padConnected });
+  // The play view covers the page: repeat the clock, and the status when something is wrong.
+  const warning = state.reconnecting || state.queue.paused ? $('status').textContent : '';
+  touch.setStatus([warning, turn].filter(Boolean).join(' · '));
 }
 
 // ---------- joining, tabs, and profile ----------
@@ -1994,9 +2012,31 @@ function drawSimulator() {
   requestAnimationFrame(drawSimulator);
 }
 
+// ---------- touch controls ----------
+
+/** On by default (they only ever show on touch screens); ?touch=0 and ?touch=1 are remembered. */
+function setUpTouch() {
+  let stored = null;
+  try {
+    stored = localStorage.getItem(TOUCH_FLAG_KEY);
+  } catch {
+    // Storage blocked.
+  }
+  const { enabled, remember } = touchFlag(location.search, stored);
+  try {
+    if (remember !== null) localStorage.setItem(TOUCH_FLAG_KEY, remember);
+  } catch {
+    // Not remembered: fine.
+  }
+  if (!enabled) return null;
+  return createTouchControls({ stage: $('screen'), unmute: $('unmute'), onInterrupt: () => state.releaseInput() });
+}
+
 // ---------- boot ----------
 
 async function boot() {
+  // Before anything rewrites the address: ?touch= is read from it.
+  const touch = setUpTouch();
   state.config = await fetch('/config.json')
     .then((r) => r.json())
     .catch(() => ({}));
@@ -2082,6 +2122,7 @@ async function boot() {
   $('mouse-sens').value = String(initialSens);
   $('mouse-sens-val').textContent = `${initialSens.toFixed(2)}x`;
 
+  state.touch = touch;
   render();
   connect();
   const inputCtrl = startInput({
@@ -2089,6 +2130,7 @@ async function boot() {
     send,
     layout: state.layout,
     screen: $('screen'),
+    touch,
     sensitivity: initialSens,
     onDrivingChange: updateDrivingUi,
     onState: (padState) => {
@@ -2107,6 +2149,9 @@ async function boot() {
     session('mouseSens', String(sens));
     inputCtrl.setSensitivity(sens);
   });
+  state.releaseInput = inputCtrl.release;
+  window.addEventListener('gamepadconnected', tick);
+  window.addEventListener('gamepaddisconnected', tick);
   setInterval(tick, 250);
   setInterval(() => void video.checkStall(), 250);
   setInterval(() => send({ type: 'ping', t: performance.now() }), 5_000);

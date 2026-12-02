@@ -289,6 +289,29 @@ With the default `KEYBOARD_LAYOUT=gta`, the keyboard and mouse follow GTA's PC c
 
 Two keys differ from the PC game: Enter pauses, because Esc is the browser's key to free the mouse, and X crouches instead of Ctrl, because browsers do not let a page block Ctrl+W, so Ctrl and W together would close the tab.
 
+### Touch controls
+
+On a touch screen (a coarse pointer, so not a laptop with a mouse or trackpad) the page shows on-screen controls by itself, only during your turn and only while no physical gamepad is connected. `?touch=0` turns them off and `?touch=1` back on; the browser remembers the choice. `KEYBOARD_LAYOUT` does not change them.
+
+The video then fills the window. Where the browser has element fullscreen (Android, iPad), the page also asks for it, and for a landscape lock; if the turn starts without a tap, the first finger you lift does it. iPhone Safari has no element fullscreen, so the view fills the browser window. Landscape gives the biggest picture; portrait works too.
+
+| Control                   | What it does                                                                                                                 |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| Left stick                | Centred where the thumb lands anywhere free on the left half; it trails the thumb past its radius, so turning back is quick. |
+| Right stick (bottom ring) | A joystick measured from the ring's centre: hold it to keep the camera turning.                                              |
+| Swipe on the right half   | Moves the camera at the speed of your finger. With the right stick too, the stronger push wins (they are not added).         |
+| Drag from a held button   | ✕ ○ □ △, L1, L2, R1, R2 and L3 also move the camera while dragged, so one thumb can hold and look.                           |
+| D-pad                     | A held finger slides from arrow to arrow; between two adjacent arrows it presses both.                                       |
+| L3, Map, R3               | L3 sits left of ✕, under the right thumb, so the left one keeps moving. Map is the touchpad click.                           |
+| CAM 1 / 2 / 3             | Camera speed for the swipe and the right stick (remembered).                                                                 |
+| Top buttons               | Leave the play view (**Back to touch controls** returns), camera speed and sound. They work while other fingers are down.    |
+
+A touch that misses a button by up to 12 px presses the nearest one, except on or nearer to a stick ring. There is no PS or Create button (the server blocks both by default) and no Options button.
+
+**What a button does depends on the game.** For example, many games run or sprint with L3, while the keyboard table above uses it for crouch. "Map" is the touchpad click.
+
+**Camera tuning.** Games ignore small right-stick values and speed up steeply after, so the swipe and the right stick are worked out as a turn speed and mapped back to a stick value through the `GAME_CAMERA` table in `public/js/touch-pad.js`. It was measured on one PS5 with GTA VI. If the camera feels dead, jumpy or too fast in your game or with your camera settings, tune that table: each row is a stick push and the turn rate it gives (relative to a 0.8 push), and the first row is the game's dead zone.
+
 ## 11. Troubleshooting
 
 | Symptom                                   | What to check                                                                                                                                                                                                                                                                                                                                     |
