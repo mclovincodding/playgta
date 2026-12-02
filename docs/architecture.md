@@ -51,6 +51,8 @@ Time is injected (`Clock`) into every stateful class, so tests drive it with a f
 
 On startup, `parseState` validates the file field by field and rejects anything malformed or from another version (a half-restored line would be worse than an empty one); fields it no longer uses, left by older versions, are ignored. A save older than 10 minutes keeps logins but drops the line. Restored players are disconnected until their browser reconnects with its resume token; they leave the line if that takes more than 90 seconds.
 
+LivePix writes pending checkout references and processed event IDs into the same atomic snapshot as credit balances before returning success. Those records and the resume-token hashes that link anonymous buyers to their balances survive the line's restore window. LivePix startup requires persistence and fails if it cannot read an existing snapshot.
+
 ## Messages and web client
 
 The WebSocket messages, the binary input frame, the video signaling and the admin API are specified in [protocol.md](protocol.md), so anyone can build their own UI.

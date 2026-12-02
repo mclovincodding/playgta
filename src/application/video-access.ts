@@ -21,11 +21,11 @@ const PENDING = '';
  */
 export class VideoAccess {
   readonly #audience: VideoAudience;
-  readonly #maxSpectators: number;
+  readonly #maxSpectators: number | null;
   /** playerId → upstream session URL (PENDING while connecting). */
   readonly #sessions = new Map<string, string>();
 
-  constructor(audience: VideoAudience, maxSpectators: number) {
+  constructor(audience: VideoAudience, maxSpectators: number | null) {
     this.#audience = audience;
     this.#maxSpectators = maxSpectators;
   }
@@ -34,6 +34,7 @@ export class VideoAccess {
     if (!this.#audience.isConnected(playerId)) return 'unknown';
     if (this.#audience.isController(playerId)) return 'granted';
     if (this.#audience.isUpcoming && !this.#audience.isUpcoming(playerId)) return 'full';
+    if (this.#maxSpectators === null) return 'granted';
     let spectators = 0;
     for (const id of this.#sessions.keys()) {
       if (id !== playerId && !this.#audience.isController(id)) spectators++;

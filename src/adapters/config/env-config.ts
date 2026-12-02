@@ -24,12 +24,16 @@ export class ConfigError extends Error {
 export const KEYBOARD_LAYOUTS = ['gta', 'generic'] as const;
 export type KeyboardLayout = (typeof KEYBOARD_LAYOUTS)[number];
 
+export const PAYMENT_PROVIDERS = ['none', 'mercadopago', 'stripe', 'livepix'] as const;
+export type PaymentProvider = (typeof PAYMENT_PROVIDERS)[number];
+
 /** The fully validated server configuration. Optional features are `null` when off. */
 export type Config = {
   http: { host: string; port: number; publicUrl: string; trustedProxy: TrustedProxy };
   turns: {
     turnMs: number;
     extensionMs: number;
+    confirmTurnMs: number;
     idleTurnMs: number;
     reconnectGraceMs: number;
     maxLine: number;
@@ -37,21 +41,51 @@ export type Config = {
     maxConnectionsPerIp: number;
     blockedButtons: readonly Button[];
   };
+  monetization: {
+    paidMode: boolean;
+    freeTurns: number;
+    turnCost: number;
+    priorityCost: number;
+    priority20Cost: number;
+    extendCost: number;
+    extendMs: number;
+    songPointsCost: number;
+    trollPointsCost: number;
+    auctionAuto: boolean;
+    auctionMinIntervalMs: number;
+    auctionMaxIntervalMs: number;
+    auctionDurationMs: number;
+    auctionMinBid: number;
+    paymentProvider: PaymentProvider;
+    paymentAccessToken: string;
+    paymentWebhookSecret: string;
+  };
+  campaign: {
+    title: string;
+    current: number;
+    goal: number;
+  };
   console: { kind: 'simulated' } | { kind: 'chiaki'; inputPort: number; consoleHost: string };
   video: {
     mediamtxUrl: string;
     mediamtxApiUrl: string;
     apiUser: string;
     apiPass: string;
-    maxSpectators: number;
+    maxSpectators: number | null;
     hideIpv6: boolean;
     iceServers: { urls: string }[];
   } | null;
   persistence: { file: string } | null;
   admin: { token: string } | null;
   kickLogin: { clientId: string; clientSecret: string } | null;
+  livepix: { clientId: string; clientSecret: string } | null;
+  livepixUsername: string;
+  requireKickFollow: boolean;
+  ownerKickName: string;
   kickChannel: string;
+  kickRestream: boolean;
   keyboardLayout: KeyboardLayout;
+  chatPin: string;
   paused: boolean;
 };
 
@@ -157,8 +191,9 @@ export function loadConfig(env: Env): Config {
 
   const turns = {
     turnMs: r.number('TURN_MINUTES', 10, { min: 0.1, max: 24 * 60 }) * MINUTE,
-    extensionMs: r.number('EXTENSION_MINUTES', 5, { min: 0.1, max: 24 * 60 }) * MINUTE,
-    idleTurnMs: r.number('IDLE_TURN_SECONDS', 20, { min: 5, max: 3600 }) * 1000,
+    extensionMs: r.number('EXTENSION_MINUTES', 5, { min: 0, max: 24 * 60 }) * MINUTE,
+    confirmTurnMs: r.number('CONFIRM_TURN_SECONDS', 20, { min: 0, max: 300, integer: true }) * 1000,
+    idleTurnMs: r.number('IDLE_TURN_SECONDS', 0, { min: 0, max: 3600 }) * 1000,
     reconnectGraceMs: r.number('RECONNECT_GRACE_SECONDS', 30, { min: 0, max: 3600 }) * 1000,
     maxLine: r.number('MAX_LINE', 500, { min: 0, integer: true }),
     maxPlayersPerIp: r.number('MAX_PLAYERS_PER_IP', 1, { min: 1, integer: true }),
@@ -187,7 +222,10 @@ export function loadConfig(env: Env): Config {
           mediamtxApiUrl: r.url('MEDIAMTX_API_URL', ['http:'], 'http://127.0.0.1:9997'),
           apiUser: apiCredentials?.[0] ?? '',
           apiPass: apiCredentials?.[1] ?? '',
-          maxSpectators: r.number('VIDEO_MAX_SPECTATORS', 5, { min: 0, integer: true }),
+          maxSpectators:
+            r.text('VIDEO_MAX_SPECTATORS').toLowerCase() === 'unlimited'
+              ? null
+              : r.number('VIDEO_MAX_SPECTATORS', 5, { min: 0, integer: true }),
           hideIpv6: r.flag('VIDEO_HIDE_IPV6'),
           iceServers: stun.toLowerCase() === 'none' ? [] : stun.split(',').map((urls) => ({ urls: urls.trim() })),
         }
@@ -217,21 +255,75 @@ export function loadConfig(env: Env): Config {
   const kickChannel = r.text('KICK_CHANNEL');
   if (kickChannel && !/^[\w-]{1,64}$/.test(kickChannel))
     r.issues.push(`KICK_CHANNEL is not a channel name (got "${kickChannel}")`);
+  const kickRestream = r.flag('KICK_RESTREAM', Boolean(kickChannel));
+  if (kickRestream && !kickChannel) r.issues.push('KICK_RESTREAM needs KICK_CHANNEL');
+  if (kickRestream && video?.maxSpectators === null) {
+    r.issues.push('VIDEO_MAX_SPECTATORS=unlimited requires KICK_RESTREAM=off');
+  }
+  const requireKickFollow = r.flag('REQUIRE_KICK_FOLLOW');
+  const ownerKickName = r.text('OWNER_KICK_NAME').toLowerCase();
 
   const keyboardLayout = r.choice('KEYBOARD_LAYOUT', KEYBOARD_LAYOUTS, 'gta');
+  const chatPin = r
+    .text('CHAT_PIN_TEXT', 'Participe do chat ao vivo! Ganhe nível jogando e conversando.')
+    .slice(0, 160);
   const paused = r.flag('PAUSED');
+  const monetization = {
+    paidMode: r.flag('PAID_MODE'),
+    freeTurns: r.number('FREE_TURNS', 1, { min: 0, max: 100, integer: true }),
+    turnCost: r.number('CREDIT_TURN_COST', 10, { min: 0, max: 100_000, integer: true }),
+    priorityCost: r.number('CREDIT_PRIORITY_COST', 25, { min: 0, max: 100_000, integer: true }),
+    priority20Cost: r.number('CREDIT_PRIORITY_20_COST', 50, { min: 0, max: 100_000, integer: true }),
+    extendCost: r.number('CREDIT_EXTEND_COST', 10, { min: 0, max: 100_000, integer: true }),
+    extendMs: r.number('CREDIT_EXTEND_MINUTES', 5, { min: 0.5, max: 24 * 60 }) * MINUTE,
+    songPointsCost: r.number('POINTS_SONG_COST', 500, { min: 0, max: 100_000, integer: true }),
+    trollPointsCost: r.number('POINTS_TROLL_COST', 300, { min: 0, max: 100_000, integer: true }),
+    auctionAuto: r.flag('AUCTION_AUTO', true),
+    auctionMinIntervalMs: r.number('AUCTION_MIN_INTERVAL_MINUTES', 8, { min: 0.5, max: 1440 }) * MINUTE,
+    auctionMaxIntervalMs: r.number('AUCTION_MAX_INTERVAL_MINUTES', 20, { min: 0.5, max: 1440 }) * MINUTE,
+    auctionDurationMs: r.number('AUCTION_DURATION_SECONDS', 180, { min: 10, max: 3600, integer: true }) * 1000,
+    auctionMinBid: r.number('AUCTION_MIN_BID', 20, { min: 1, max: 100_000, integer: true }),
+    paymentProvider: r.choice('PAYMENT_PROVIDER', PAYMENT_PROVIDERS, 'none'),
+    paymentAccessToken: r.text('PAYMENT_ACCESS_TOKEN'),
+    paymentWebhookSecret: r.text('PAYMENT_WEBHOOK_SECRET'),
+  };
+  if (monetization.auctionMaxIntervalMs < monetization.auctionMinIntervalMs) {
+    r.issues.push('AUCTION_MAX_INTERVAL_MINUTES must be >= AUCTION_MIN_INTERVAL_MINUTES');
+  }
+  const livepixPair = r.pair('LIVEPIX_CLIENT_ID', 'LIVEPIX_CLIENT_SECRET');
+  const livepix = livepixPair ? { clientId: livepixPair[0], clientSecret: livepixPair[1] } : null;
+  const livepixUsername = r.text('LIVEPIX_USERNAME', 'mclov1ngames');
+  if (monetization.paymentProvider === 'livepix' && (!livepix || !http.publicUrl)) {
+    r.issues.push('PAYMENT_PROVIDER=livepix needs LIVEPIX_CLIENT_ID, LIVEPIX_CLIENT_SECRET and PUBLIC_URL');
+  }
+  if (monetization.paymentProvider === 'livepix' && !persistence) {
+    r.issues.push('PAYMENT_PROVIDER=livepix needs STATE_FILE enabled');
+  }
+  const campaign = {
+    title: r.text('CAMPAIGN_TITLE').slice(0, 80),
+    current: r.number('CAMPAIGN_CURRENT', 0, { min: 0, max: 1_000_000, integer: true }),
+    goal: r.number('CAMPAIGN_GOAL', 0, { min: 0, max: 1_000_000, integer: true }),
+  };
 
   if (r.issues.length) throw new ConfigError(r.issues);
   return {
     http,
     turns,
+    monetization,
+    campaign,
     console: consoleConfig,
     video,
     persistence,
     admin,
     kickLogin,
+    livepix,
+    livepixUsername,
+    requireKickFollow,
+    ownerKickName,
     kickChannel,
+    kickRestream,
     keyboardLayout,
+    chatPin,
     paused,
   };
 }

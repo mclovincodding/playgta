@@ -20,8 +20,30 @@ describe('admin CLI arguments', () => {
     expect(parseArgs([])).toStrictEqual({ ok: true, json: false, command: { name: 'help' } });
   });
 
-  it('parses kick', () => {
+  it('parses kick and credit', () => {
     expect(parseArgs(['kick', 'p1'])).toMatchObject({ ok: true, command: { name: 'kick', id: 'p1' } });
+    expect(parseArgs(['credit', 'p1', '25'])).toMatchObject({
+      ok: true,
+      command: { name: 'credit', id: 'p1', delta: 25 },
+    });
+    expect(parseArgs(['credit', 'p1', '1.5']).ok).toBe(false);
+    expect(parseArgs(['points', 'p1', '500'])).toMatchObject({
+      ok: true,
+      command: { name: 'points', id: 'p1', delta: 500 },
+    });
+    expect(parseArgs(['role', 'p1', 'owner'])).toMatchObject({
+      ok: true,
+      command: { name: 'role', id: 'p1', badge: 'owner' },
+    });
+    expect(parseArgs(['role', 'p1', 'admin']).ok).toBe(false);
+    expect(parseArgs(['auction', '120', '30'])).toMatchObject({
+      ok: true,
+      command: { name: 'auction', seconds: 120, minBid: 30 },
+    });
+    expect(parseArgs(['campaign', '10', '50', 'Meta', 'VIP'])).toMatchObject({
+      ok: true,
+      command: { name: 'campaign', current: 10, goal: 50, title: 'Meta VIP' },
+    });
   });
 
   it('rejects bad input with a message', () => {
@@ -84,6 +106,26 @@ describe('admin CLI against a local server', () => {
       return had;
     },
     setPaused: (reason, paused) => calls.push(`${paused ? 'pause' : 'resume'} ${reason}`),
+    grantCredits: (id, delta) => {
+      calls.push(`credit ${id} ${delta}`);
+      return { id, balance: Math.max(0, delta) };
+    },
+    grantPoints: (id, delta) => {
+      calls.push(`points ${id} ${delta}`);
+      return { id, points: Math.max(0, delta) };
+    },
+    setRole: (id, badge) => {
+      calls.push(`role ${id} ${badge}`);
+      return { id, badge };
+    },
+    startAuction: (seconds, minBid) => {
+      calls.push(`auction ${seconds} ${minBid}`);
+      return { active: true, minBid };
+    },
+    setCampaign: ({ current: value, goal, title }) => {
+      calls.push(`campaign ${value} ${goal ?? 0} ${title ?? ''}`.trim());
+      return { current: value ?? 0, goal: goal ?? 0, title: title ?? '' };
+    },
   };
 
   beforeAll(async () => {
@@ -132,7 +174,24 @@ describe('admin CLI against a local server', () => {
     expect((await run('kick', 'nobody')).code).toBe(1);
     expect((await run('skip')).text).toBe('Turn ended.');
     expect((await run('skip')).text).toMatch(/Nobody is playing/);
-    expect(calls).toStrictEqual(['pause admin', 'resume admin', 'kick p2', 'kick nobody', 'skip', 'skip']);
+    expect((await run('credit', 'p2', '25')).text).toBe('Credits for p2: 25.');
+    expect((await run('points', 'p2', '500')).text).toBe('PlayPoints for p2: 500.');
+    expect((await run('role', 'p2', 'mod')).text).toBe('Badge for p2: mod.');
+    expect((await run('auction', '90', '25')).text).toBe('Auction started (90s, min 25 credits).');
+    expect((await run('campaign', '12', '25', 'Meta')).text).toBe('Campaign: 12/25.');
+    expect(calls).toStrictEqual([
+      'pause admin',
+      'resume admin',
+      'kick p2',
+      'kick nobody',
+      'skip',
+      'skip',
+      'credit p2 25',
+      'points p2 500',
+      'role p2 mod',
+      'auction 90 25',
+      'campaign 12 25 Meta',
+    ]);
   });
 
   it('reports a wrong token, a missing token and an unreachable server', async () => {

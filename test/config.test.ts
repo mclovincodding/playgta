@@ -17,6 +17,7 @@ describe('loadConfig', () => {
     expect(config.http.host).toBe('127.0.0.1');
     expect(config.http.port).toBe(3000);
     expect(config.turns.turnMs).toBe(600_000);
+    expect(config.turns.confirmTurnMs).toBe(20_000);
     expect(config.turns.blockedButtons).toStrictEqual(['ps', 'create']);
     expect(config.console).toStrictEqual({ kind: 'simulated' });
     expect(config.video).toBeNull();
@@ -89,6 +90,114 @@ describe('loadConfig', () => {
       'KEYBOARD_LAYOUT must be one of gta, generic (got "wasd")',
     ]);
     expect(issues({ KEYBOARD_LAYOUT: 'gta' })).toStrictEqual([]);
+  });
+
+  it('accepts zero extension minutes and validates confirm turn seconds', () => {
+    const config = loadConfig({ EXTENSION_MINUTES: '0', CONFIRM_TURN_SECONDS: '30' });
+    expect(config.turns.extensionMs).toBe(0);
+    expect(config.turns.confirmTurnMs).toBe(30_000);
+    expect(loadConfig({ CONFIRM_TURN_SECONDS: '0' }).turns.confirmTurnMs).toBe(0);
+    expect(issues({ EXTENSION_MINUTES: '-1', CONFIRM_TURN_SECONDS: '-1' }).length).toBe(2);
+  });
+
+  it('loads monetization defaults and validates payment provider options', () => {
+    const defaults = loadConfig({});
+    expect(defaults.monetization).toStrictEqual({
+      paidMode: false,
+      freeTurns: 1,
+      turnCost: 10,
+      priorityCost: 25,
+      priority20Cost: 50,
+      extendCost: 10,
+      extendMs: 300_000,
+      songPointsCost: 500,
+      trollPointsCost: 300,
+      auctionAuto: true,
+      auctionMinIntervalMs: 480_000,
+      auctionMaxIntervalMs: 1_200_000,
+      auctionDurationMs: 180_000,
+      auctionMinBid: 20,
+      paymentProvider: 'none',
+      paymentAccessToken: '',
+      paymentWebhookSecret: '',
+    });
+    expect(defaults.campaign).toStrictEqual({ title: '', current: 0, goal: 0 });
+    const custom = loadConfig({
+      PAID_MODE: 'on',
+      FREE_TURNS: '2',
+      CREDIT_TURN_COST: '15',
+      CREDIT_PRIORITY_COST: '40',
+      CREDIT_EXTEND_COST: '12',
+      CREDIT_EXTEND_MINUTES: '3',
+      PAYMENT_PROVIDER: 'mercadopago',
+    });
+    expect(custom.monetization).toStrictEqual({
+      paidMode: true,
+      freeTurns: 2,
+      turnCost: 15,
+      priorityCost: 40,
+      priority20Cost: 50,
+      extendCost: 12,
+      extendMs: 180_000,
+      songPointsCost: 500,
+      trollPointsCost: 300,
+      auctionAuto: true,
+      auctionMinIntervalMs: 480_000,
+      auctionMaxIntervalMs: 1_200_000,
+      auctionDurationMs: 180_000,
+      auctionMinBid: 20,
+      paymentProvider: 'mercadopago',
+      paymentAccessToken: '',
+      paymentWebhookSecret: '',
+    });
+    expect(
+      loadConfig({ CAMPAIGN_TITLE: 'Meta de Subs', CAMPAIGN_CURRENT: '12', CAMPAIGN_GOAL: '25' }).campaign,
+    ).toStrictEqual({
+      title: 'Meta de Subs',
+      current: 12,
+      goal: 25,
+    });
+    expect(issues({ PAYMENT_PROVIDER: 'paypal' }).length).toBe(1);
+    expect(issues({ PAYMENT_PROVIDER: 'livepix' }).length).toBe(1);
+    expect(loadConfig({ OWNER_KICK_NAME: 'McLovinSP' }).ownerKickName).toBe('mclovinsp');
+    expect(loadConfig({}).livepixUsername).toBe('mclov1ngames');
+    expect(loadConfig({ LIVEPIX_USERNAME: 'streamer-br' }).livepixUsername).toBe('streamer-br');
+    expect(
+      loadConfig({
+        PAYMENT_PROVIDER: 'livepix',
+        LIVEPIX_CLIENT_ID: 'lp-id',
+        LIVEPIX_CLIENT_SECRET: 'lp-secret',
+        PUBLIC_URL: 'https://play.example.com',
+      }).livepix,
+    ).toStrictEqual({ clientId: 'lp-id', clientSecret: 'lp-secret' });
+    expect(
+      issues({
+        PAYMENT_PROVIDER: 'livepix',
+        LIVEPIX_CLIENT_ID: 'lp-id',
+        LIVEPIX_CLIENT_SECRET: 'lp-secret',
+        PUBLIC_URL: 'https://play.example.com',
+        STATE_FILE: 'off',
+      }),
+    ).toStrictEqual(['PAYMENT_PROVIDER=livepix needs STATE_FILE enabled']);
+    expect(issues({ AUCTION_MIN_INTERVAL_MINUTES: '15', AUCTION_MAX_INTERVAL_MINUTES: '10' }).length).toBe(1);
+    expect(loadConfig({ CHAT_PIN_TEXT: 'Discord da comunidade' }).chatPin).toBe('Discord da comunidade');
+  });
+
+  it('keeps direct spectator access independent from the Kick channel when the restream is off', () => {
+    expect(loadConfig({ KICK_CHANNEL: 'test-channel' }).kickRestream).toBe(true);
+    expect(loadConfig({ KICK_CHANNEL: 'test-channel', KICK_RESTREAM: 'off' })).toMatchObject({
+      kickChannel: 'test-channel',
+      kickRestream: false,
+    });
+    expect(loadConfig({}).kickRestream).toBe(false);
+    expect(issues({ KICK_RESTREAM: 'on' })).toEqual(['KICK_RESTREAM needs KICK_CHANNEL']);
+  });
+
+  it('allows uncapped direct video when the restream is off', () => {
+    const env = { VIDEO: 'webrtc', VIDEO_MAX_SPECTATORS: 'unlimited', KICK_CHANNEL: 'test-channel' };
+    expect(loadConfig({ ...env, KICK_RESTREAM: 'off' }).video?.maxSpectators).toBeNull();
+    expect(issues(env)).toEqual(['VIDEO_MAX_SPECTATORS=unlimited requires KICK_RESTREAM=off']);
+    expect(loadConfig({ VIDEO: 'webrtc', VIDEO_MAX_SPECTATORS: '0' }).video?.maxSpectators).toBe(0);
   });
 
   it('requires PUBLIC_URL for Kick login', () => {

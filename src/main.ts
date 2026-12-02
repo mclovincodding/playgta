@@ -9,16 +9,20 @@ import { SimulatedConsole } from './adapters/console/simulated-console.ts';
 import { AdminApi, type AdminBackend } from './adapters/http/admin-api.ts';
 import { AuthApi } from './adapters/http/auth-api.ts';
 import { createHttpServer, type RequestHandler } from './adapters/http/http-server.ts';
+import { PaymentsApi } from './adapters/http/payments-api.ts';
 import { KickOAuth } from './adapters/kick/kick-oauth.ts';
+import { LivePixClient } from './adapters/livepix/livepix-client.ts';
 import { StreamHealth } from './adapters/mediamtx/stream-health.ts';
 import { WhepProxy } from './adapters/mediamtx/whep-proxy.ts';
 import { readJsonFile, SaveScheduler, writeJsonFileAtomic } from './adapters/persistence/state-file.ts';
 import { PlayerGateway } from './adapters/ws/player-gateway.ts';
 import { APP_NAME } from './app-info.ts';
+import { CreditsStore } from './application/credits.ts';
 import { KeyframeRequests } from './application/keyframe-requests.ts';
 import { captureState, parseState, restoreState, type StateParts } from './application/line-snapshot.ts';
 import { Lobby } from './application/lobby.ts';
 import { LoginSessions } from './application/login-sessions.ts';
+import type { PaymentState } from './application/payment-state.ts';
 import { PlaySession } from './application/play-session.ts';
 import type { ConsoleAdapter } from './application/ports.ts';
 import { Presence } from './application/presence.ts';
@@ -61,17 +65,32 @@ function main(): void {
   const consoleHost = config.console.kind === 'chiaki' ? config.console.consoleHost : '';
 
   // ---------- domain and application ----------
-  const queue = new TurnQueue({ turnMs: config.turns.turnMs, extensionMs: config.turns.extensionMs });
+  const queue = new TurnQueue({
+    turnMs: config.turns.turnMs,
+    extensionMs: config.turns.extensionMs,
+    confirmMs: config.turns.confirmTurnMs,
+  });
   let lobby: Lobby | null = null;
   const session = new PlaySession(queue, device, {
     blockedButtons: config.turns.blockedButtons,
     idleTurnMs: config.turns.idleTurnMs,
     maxPlayersPerOrigin: config.turns.maxPlayersPerIp,
-    onIdleRemoved: (id) => lobby?.idleRemoved(id),
+    onIdleRemoved: (id, remainingMs) => lobby?.idleRemoved(id, remainingMs),
+    onConfirmExpired: (id) => lobby?.confirmExpired(id),
+    onState: (state) => lobby?.padChanged(state),
   });
   const presence = new Presence({ graceMs: config.turns.reconnectGraceMs, onExpire: (id) => lobby?.expired(id) });
   let saver: SaveScheduler | null = null;
   const logins = new LoginSessions({ ttlMs: LOGIN_TTL_MS, onChange: () => saver?.schedule() });
+  const credits = new CreditsStore({ onChange: () => saver?.schedule() });
+  let totalVisits = 0;
+  const visits = {
+    get: () => totalVisits,
+    set: (count: number) => {
+      totalVisits = Math.max(0, Math.trunc(count));
+    },
+    inc: () => ++totalVisits,
+  };
   const keyframes = new KeyframeRequests({
     send: device.requestKeyframe ? () => device.requestKeyframe?.() : null,
     minIntervalMs: 2000,
@@ -87,30 +106,56 @@ function main(): void {
     notifier: {
       toPlayer: (id, message) => gateway?.toPlayer(id, message),
       toAll: (message) => gateway?.toAll(message),
+      toOthersBinary: (id, data) => gateway?.toOthersBinary(id, data),
     },
     maxLine: config.turns.maxLine,
     loginRequired: config.kickLogin !== null,
+    requireKickFollow: config.requireKickFollow,
+    ownerKickName: config.ownerKickName,
     turnMs: config.turns.turnMs,
     onPersist: () => saver?.schedule(),
+    onlineCount: () => gateway?.connectedCount ?? 0,
+    credits,
+    monetization: config.monetization,
+    campaign: config.campaign,
+    autoAuction: {
+      enabled: config.monetization.auctionAuto,
+      minIntervalMs: config.monetization.auctionMinIntervalMs,
+      maxIntervalMs: config.monetization.auctionMaxIntervalMs,
+      durationMs: config.monetization.auctionDurationMs,
+      minBid: config.monetization.auctionMinBid,
+    },
+    visits,
   });
   const live = lobby;
 
   // ---------- persistence ----------
+  let savedPayments: PaymentState | undefined;
+  let saveState: (() => void) | undefined;
   if (config.persistence) {
     const { file } = config.persistence;
-    const parts: StateParts = { session, presence, logins };
-    const raw = readJsonFile(file);
+    const parts: StateParts = { session, presence, logins, credits, visits };
+    const livePayments = config.monetization.paymentProvider === 'livepix';
+    const raw = readJsonFile(file, { strict: livePayments });
     const saved = raw === undefined ? null : parseState(raw, { now: Date.now(), maxAgeMs: MAX_RESTORE_AGE_MS });
-    if (raw !== undefined && !saved) console.warn(`Ignoring ${file}: not a saved state this version understands.`);
+    if (raw !== undefined && !saved) {
+      const message = `${file}: not a saved state this version understands.`;
+      if (livePayments) throw new Error(message);
+      console.warn(`Ignoring ${message}`);
+    }
     if (saved) {
+      savedPayments = saved.payments;
+      if (savedPayments?.clientKeys) live.restorePaymentClients(savedPayments.clientKeys);
       const restored = restoreState(saved, parts, { now: Date.now(), graceMs: RESTORE_GRACE_MS });
       live.expectReturning(restored);
       console.log(`Restored ${restored.length} player(s) and ${saved.logins.length} login(s) from ${file}.`);
     }
-    saver = new SaveScheduler({
-      save: () => writeJsonFileAtomic(file, captureState(parts, Date.now())),
-      intervalMs: 5000,
-    });
+    saveState = () =>
+      writeJsonFileAtomic(file, {
+        ...captureState(parts, Date.now()),
+        payments: { ...payments.saved(), clientKeys: live.savedPaymentClients() },
+      });
+    saver = new SaveScheduler({ save: saveState, intervalMs: 5000 });
   }
   for (const signal of ['SIGTERM', 'SIGINT'] as const) {
     process.on(signal, () => {
@@ -132,10 +177,10 @@ function main(): void {
         isConnected,
         // With a public restream, spectator slots go to the next players in line, so their video
         // is already running when their turn starts; everyone else watches the restream.
-        ...(config.kickChannel && {
+        ...(config.kickRestream && {
           isUpcoming: (id: string) => {
             const position = session.positionOf(id);
-            return position >= 1 && position <= video.maxSpectators;
+            return position >= 1 && position <= (video.maxSpectators ?? 0);
           },
         }),
       },
@@ -175,23 +220,48 @@ function main(): void {
     sessions: logins,
     sessionTtlSeconds: LOGIN_TTL_MS / 1000,
     publicUrl: config.http.publicUrl,
+    kickChannel: config.kickChannel,
+    onKickEvent: (ev) => live.markKickEvent(ev),
   });
   const backend: AdminBackend = {
     state: () => ({
       ...session.snapshot(),
       connected: gateway?.connectedCount ?? 0,
+      credits: credits.saved(),
       serverNow: Date.now(),
     }),
     kick: (id) => live.kick(id),
     skipTurn: () => live.skipTurn(),
     setPaused: (reason, paused) => live.setPaused(reason, paused),
+    grantCredits: (id, delta) => live.grantCredits(id, delta),
+    grantPoints: (id, delta) => live.grantPoints(id, delta),
+    setRole: (id, badge) => live.setRole(id, badge),
+    startAuction: (seconds, minBid) => live.startAuction(seconds * 1000, minBid),
+    setCampaign: (update) => live.setCampaign(update),
   };
   const admin = config.admin ? new AdminApi({ token: config.admin.token, backend }) : null;
+  const livepix = config.livepix
+    ? new LivePixClient({ clientId: config.livepix.clientId, clientSecret: config.livepix.clientSecret })
+    : undefined;
+  const payments = new PaymentsApi({
+    provider: config.monetization.paymentProvider,
+    accessToken: config.monetization.paymentAccessToken,
+    webhookSecret: config.monetization.paymentWebhookSecret,
+    ...(config.http.publicUrl && { publicUrl: config.http.publicUrl }),
+    ...(livepix && { livepix }),
+    ...(savedPayments && { saved: savedPayments }),
+    ...(saveState && { save: saveState }),
+    resolveTarget: (id) => live.paymentTarget(id),
+    grantCredits: (id, delta) => live.grantCredits(id, delta),
+    triggerTroll: (authorName, effect) => live.applyPaidTroll(authorName, effect),
+    triggerSuperchat: (data) => live.applyPaidSong(data),
+  });
   const httpLimiter = new RateLimiter({ capacity: 60, perSecond: 30 });
   const server = createHttpServer({
     publicDir: PUBLIC_DIR,
     auth,
     admin,
+    payments: (req, res) => payments.handle(req, res),
     video: videoHandlers,
     paused: config.paused,
     limiter: httpLimiter,
@@ -206,10 +276,27 @@ function main(): void {
       video: config.video ? 'webrtc' : 'off',
       iceServers: config.video?.iceServers ?? [],
       kickChannel: config.kickChannel,
-      videoSpectators: config.video?.maxSpectators ?? 0,
+      kickRestream: config.kickRestream,
+      livepixUrl: `https://livepix.gg/${config.livepixUsername}`,
+      requireKickFollow: config.requireKickFollow,
+      videoSpectators: config.video ? config.video.maxSpectators : 0,
       turnMinutes: config.turns.turnMs / 60_000,
       extensionMinutes: config.turns.extensionMs / 60_000,
+      confirmTurnSeconds: config.turns.confirmTurnMs / 1000,
       keyboardLayout: config.keyboardLayout,
+      chatPin: config.chatPin,
+      paidMode: config.monetization.paidMode,
+      freeTurns: config.monetization.freeTurns,
+      turnCost: config.monetization.turnCost,
+      priorityCost: config.monetization.priorityCost,
+      priority20Cost: config.monetization.priority20Cost,
+      extendCost: config.monetization.extendCost,
+      extendMinutes: config.monetization.extendMs / 60_000,
+      songPointsCost: config.monetization.songPointsCost,
+      trollPointsCost: config.monetization.trollPointsCost,
+      auctionMinBid: config.monetization.auctionMinBid,
+      paymentProvider: config.monetization.paymentProvider,
+      campaign: config.campaign,
     }),
   });
   gateway = new PlayerGateway({

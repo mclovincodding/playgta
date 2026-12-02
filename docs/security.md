@@ -27,6 +27,10 @@ PlayGTA hands a piece of your home network (a console, a computer, an upload lin
 | Paused site leaking functionality           | With `PAUSED=on` every public route, `/auth/*` included, gets the paused page (or `503`) before any other handler runs.                                                                                                                                                                                                                                     |
 | A compromised server process                | See the isolation kit below: no access to personal files, other local services or the LAN.                                                                                                                                                                                                                                                                  |
 
+### Kick webhooks
+
+`POST /auth/kick/webhook` limits the request body to 4096 bytes and verifies the original bytes with RSA-SHA256 before parsing JSON or recording a follow or subscription. It checks the signature against the message ID, timestamp and body using Kick's public key. The server fetches the key from Kick and caches it for five minutes to pick up rotations. A missing or invalid signature returns `401`. If the server cannot obtain a usable key, the route returns `503` so delivery can be retried.
+
 ### Proxies
 
 The supported setup is a [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/): `cloudflared` runs on the host, connects to the server over loopback and adds `CF-Connecting-IP` to every request. Set `TRUSTED_PROXY=cloudflare` (the macOS kit does).

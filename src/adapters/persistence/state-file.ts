@@ -24,21 +24,24 @@ export function writeJsonFileAtomic(path: string, value: unknown, fs: StateFs = 
   fs.renameSync(tmp, path);
 }
 
-/** Reads a JSON file: undefined when missing; an unreadable or corrupt file is logged and undefined. */
+/** Returns undefined for a missing file. Strict readers also fail on unreadable or corrupt state. */
 export function readJsonFile(
   path: string,
-  { fs = realFs, log = console.warn }: { fs?: StateFs; log?: Logger } = {},
+  { fs = realFs, log = console.warn, strict = false }: { fs?: StateFs; log?: Logger; strict?: boolean } = {},
 ): unknown {
   let text: string;
   try {
     text = fs.readFileSync(path, 'utf8');
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') log(`Could not read ${path}: ${(error as Error).message}`);
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    if (strict) throw error;
+    log(`Could not read ${path}: ${(error as Error).message}`);
     return undefined;
   }
   try {
     return JSON.parse(text);
   } catch (error) {
+    if (strict) throw new Error(`Invalid JSON in ${path}`, { cause: error });
     log(`Ignoring corrupt ${path}: ${(error as Error).message}`);
     return undefined;
   }

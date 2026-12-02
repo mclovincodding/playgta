@@ -1,49 +1,1109 @@
 <!doctype html>
-<html lang="en">
+<html lang="pt-BR">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="description" content="Take turns controlling a real console from your browser." />
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
+    <meta name="description" content="Revezamento ao vivo para controlar um console real pelo navegador." />
     <title>PlayGTA</title>
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="/css/style.css" />
+    <link rel="stylesheet" href="/css/style.css?v=11" />
   </head>
-  <body>
-    <header>
-      <h1 id="title">PlayGTA</h1>
-      <p id="connection" role="status">Connecting…</p>
+
+  <body class="playgta">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <a class="brand" href="/">
+          <img class="brand-icon" src="/icon.svg" alt="" width="32" height="32" />
+          <span id="title" class="brand-name">PLAY<span>GTA</span></span>
+        </a>
+
+        <span class="brand-tagline">Sua vez. Seu jogo.</span>
+
+        <nav class="topnav" aria-label="Navegação principal">
+          <a class="nav-play" href="#screen">Jogar</a>
+          <a href="#controls">Controle PS5</a>
+          <a href="#how-it-works">Como funciona</a>
+          <button id="nav-rewards" type="button">Recompensas</button>
+          <a id="nav-community" href="#community">Comunidade</a>
+          <a href="#rules">Regras</a>
+          <a id="nav-kick" href="/" target="_blank" rel="noopener noreferrer" hidden>Kick</a>
+        </nav>
+
+        <div class="topbar-actions">
+          <span class="pill pill-live">
+            <span id="connection-dot" class="status-dot" aria-hidden="true"></span>
+            <span id="connection" role="status">Conectando…</span>
+          </span>
+          <button id="header-profile" class="profile-chip" type="button" title="Editar apelido">
+            <span id="header-avatar" class="avatar-circle">?</span>
+            <span class="profile-meta">
+              <strong id="header-name">Definir apelido</strong>
+              <small id="header-sub">Entrar na fila</small>
+            </span>
+          </button>
+        </div>
+      </div>
     </header>
 
-    <main>
-      <div id="screen">
-        <video id="live" playsinline autoplay muted hidden></video>
-        <canvas id="sim" width="640" height="360" aria-label="Simulated console" hidden></canvas>
-        <p id="video-status"></p>
+    <main class="shell">
+      <div class="workspace">
+        <section class="stage" aria-label="Transmissão do console">
+          <div class="stream-frame">
+            <div id="screen" class="screen" tabindex="-1">
+              <video id="live" playsinline autoplay muted hidden></video>
+              <canvas id="sim" width="640" height="360" aria-label="Console simulado" hidden></canvas>
+              <div id="stage-effect-banner" class="stage-effect-banner" hidden></div>
+
+              <div class="screen-hud">
+                <div class="hud-left">
+                  <span class="live-badge"><span class="live-dot"></span> AO VIVO</span>
+                  <span id="hud-player" class="hud-chip">Aguardando jogador</span>
+                  <span id="hud-timer" class="hud-chip hud-timer" hidden></span>
+                </div>
+                <div class="hud-right">
+                  <span id="mode-badge" class="hud-chip">Console</span>
+
+                  <!-- Player view: bare PS5 DualSense only (no box, no text) -->
+                  <div id="hud-pad-card" class="hud-pad-bare" hidden>
+                    <div id="dualsense-hud" class="hud-pad-canvas"></div>
+                  </div>
+
+                  <!-- Spectator-only HUD card (hidden when you are playing) -->
+                  <div id="spectator-hud" class="spectator-hud" hidden>
+                    <div class="spec-top">
+                      <span class="spec-role"><span class="spec-dot"></span> NO CONTROLE</span>
+                      <span class="spec-live-label">TRANSMISSÃO AO VIVO</span>
+                    </div>
+
+                    <div class="spec-body">
+                      <div class="spec-left">
+                        <div class="spec-user">
+                          <span id="spec-avatar" class="avatar-circle avatar-lg">?</span>
+                          <strong id="spec-player" class="spec-name">Aguardando</strong>
+                        </div>
+                        <div class="spec-pills">
+                          <span id="spec-pos" class="spec-pill">ASSISTINDO</span>
+                          <span id="spec-ping" class="spec-ping">PING -- ms</span>
+                        </div>
+                        <div class="spec-clock-box">
+                          <span class="spec-mini-label">TEMPO RESTANTE</span>
+                          <strong id="spec-timer" class="spec-timer">--:--</strong>
+                        </div>
+                      </div>
+
+                      <div class="spec-right">
+                        <div id="dualsense-spec" class="spec-pad"></div>
+                        <div class="spec-votes">
+                          <span class="spec-mini-label">AVALIAÇÃO DA COMUNIDADE</span>
+                          <div class="vote-row">
+                            <button id="vote-up" class="vote-btn is-up" type="button" title="Curtir jogada">
+                              👍 <span id="vote-up-count">0</span>
+                            </button>
+                            <button id="vote-down" class="vote-btn is-down" type="button" title="Descurtir jogada">
+                              👎 <span id="vote-down-count">0</span>
+                            </button>
+                            <span id="vote-score" class="vote-score">0</span>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div class="spec-bottom">
+                      <span id="spec-line-info" class="spec-bottom-text">0 online · 0 na fila</span>
+                      <a
+                        id="spec-kick-link"
+                        class="spec-kick-pill"
+                        href="/"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        hidden
+                      >
+                        KICK AO VIVO
+                      </a>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <button
+                id="fullscreen"
+                class="btn btn-icon screen-fullscreen"
+                type="button"
+                title="Tela cheia"
+                aria-label="Tela cheia"
+              >
+                <span aria-hidden="true">⛶</span>
+              </button>
+              <p id="video-status"></p>
+            </div>
+
+            <div id="controller-alert-bar" class="card controller-alert-bar" role="status" aria-live="polite" hidden>
+              <span id="controller-alert-text" class="controller-alert-text"></span>
+              <strong id="controller-alert-timer" class="controller-alert-timer">30s</strong>
+            </div>
+
+            <section class="stage-summary" aria-label="Status da partida">
+              <div class="stage-summary-main">
+                <div class="stage-stats">
+                  <div class="stat-item">
+                    <span class="stat-icon" aria-hidden="true">◉</span>
+                    <span class="mini-label">ONLINE</span>
+                    <strong id="stat-online" class="stat-val is-teal">0</strong>
+                  </div>
+                  <div class="stat-item">
+                    <span class="stat-icon" aria-hidden="true">⌛</span>
+                    <span class="mini-label">NA FILA</span>
+                    <strong id="stat-waiting" class="stat-val">0</strong>
+                  </div>
+                  <div class="stat-item">
+                    <span class="stat-icon" aria-hidden="true">◷</span>
+                    <span class="mini-label">TEMPO RESTANTE</span>
+                    <strong id="stat-timer" class="stat-val is-clock">--:--</strong>
+                  </div>
+                </div>
+                <div class="stage-vote-box">
+                  <div class="stage-vote-copy">
+                    <span class="mini-label is-pink">AVALIE A GAMEPLAY</span>
+                    <small id="stage-vote-question">Aguardando jogador</small>
+                  </div>
+                  <button id="stage-vote-up" class="vote-btn is-up" type="button" title="Curtir jogada">
+                    👍 <span id="stage-vote-up-count">0</span>
+                  </button>
+                  <button id="stage-vote-down" class="vote-btn is-down" type="button" title="Descurtir jogada">
+                    👎 <span id="stage-vote-down-count">0</span>
+                  </button>
+                  <span id="stage-vote-score" class="vote-score">0</span>
+                </div>
+                <button id="points-toggle" class="btn points-pill" type="button" title="Como ganhar PlayPoints">
+                  ⚡ <strong id="points-balance">0</strong> PlayPoints
+                </button>
+                <button id="song-toggle" class="btn btn-chip-blue btn-sm" type="button">
+                  <span aria-hidden="true">♫</span> Pedir música
+                </button>
+              </div>
+
+              <div class="stage-summary-tools">
+                <div class="tools-left">
+                  <button id="unmute" class="btn btn-secondary btn-sm" type="button">🔇 Ativar áudio</button>
+                  <button id="toggle-hud" class="btn btn-ghost btn-sm" type="button">Ocultar controle no vídeo</button>
+                  <span id="driving-badge" class="tool-chip" hidden>Modo direção (G): Desligado</span>
+                  <label class="mouse-sens-control" title="Ajustar velocidade da câmera no mouse">
+                    <span>🖱️ Mouse</span>
+                    <input id="mouse-sens" type="range" min="0.25" max="2.5" step="0.05" value="1" />
+                    <span id="mouse-sens-val">1.00x</span>
+                  </label>
+                  <span id="stage-mode-hardcore" class="mode-timer-pill is-hardcore" hidden>HARDCORE · 00:00</span>
+                  <span id="stage-mode-dopamine" class="mode-timer-pill is-dopamine" hidden>DOPAMINA · 00:00</span>
+                </div>
+                <p id="restream" class="restream-note" hidden>
+                  Sem vídeo direto?
+                  <a id="restream-link" href="/" target="_blank" rel="noopener noreferrer">Assistir na Kick</a>
+                </p>
+              </div>
+
+              <details class="stage-extras">
+                <summary>Mais ações e estatísticas</summary>
+                <div class="stage-extras-body">
+                  <div class="playing-now">
+                    <span id="stage-avatar" class="avatar-circle avatar-lg">?</span>
+                    <div class="playing-copy">
+                      <span class="mini-label">JOGANDO AGORA</span>
+                      <strong id="stage-player" class="playing-name">Ninguém no controle</strong>
+                    </div>
+                  </div>
+
+                  <div class="stat-item">
+                    <span class="mini-label">ACESSOS</span>
+                    <strong id="stat-visits" class="stat-val">0</strong>
+                  </div>
+                  <div class="stage-actions-left">
+                    <button id="troll-toggle" class="btn btn-chip-amber btn-sm" type="button">
+                      👻 Trollar a gameplay
+                    </button>
+                    <a class="btn btn-ghost btn-sm" href="#controls">🗺️ Mapa / Controles</a>
+                  </div>
+                </div>
+              </details>
+
+              <div id="campaign-bar" class="campaign-bar" hidden>
+                <div class="campaign-head">
+                  <span id="campaign-title" class="campaign-title">Campanha</span>
+                  <span id="campaign-pct" class="campaign-pct">0%</span>
+                </div>
+                <div class="campaign-track">
+                  <div id="campaign-fill" class="campaign-fill"></div>
+                </div>
+              </div>
+
+              <div id="yt-music-bar" class="yt-music-bar" hidden>
+                <div class="yt-music-head">
+                  <span id="yt-music-title">🎵 Tocando música pedida</span>
+                  <button id="yt-music-close" class="btn btn-ghost btn-xs" type="button">✕ Parar</button>
+                </div>
+                <iframe
+                  id="yt-music-frame"
+                  class="yt-music-frame"
+                  title="Música pedida"
+                  referrerpolicy="strict-origin-when-cross-origin"
+                  allow="
+                    accelerometer;
+                    autoplay;
+                    clipboard-write;
+                    encrypted-media;
+                    gyroscope;
+                    picture-in-picture;
+                    web-share;
+                  "
+                  allowfullscreen
+                ></iframe>
+              </div>
+            </section>
+          </div>
+
+          <section id="auction-bar" class="card auction-bar" aria-label="Leilão relâmpago" hidden>
+            <div class="auction-copy">
+              <strong class="auction-title">🔨 Leilão relâmpago: quem joga agora?</strong>
+              <span id="auction-timer" class="auction-timer">Fecha em --s</span>
+              <span id="auction-bid-info" class="auction-bid-info">Ainda sem lances</span>
+            </div>
+            <div class="auction-form">
+              <button id="bid-quick" class="btn btn-auction" type="button">Dar lance</button>
+            </div>
+          </section>
+
+          <a class="card controller-preview" href="#controls">
+            <img src="/icon.svg" width="60" height="60" alt="" />
+            <span class="controller-preview-copy">
+              <span class="panel-label">Controle PS5 DualSense</span>
+              <strong>Visualização ao vivo dos comandos</strong>
+              <span>Veja o controle e confira as teclas mapeadas.</span>
+            </span>
+            <span class="preview-arrow" aria-hidden="true">↘</span>
+          </a>
+        </section>
+
+        <aside class="sidebar" aria-label="Fila e ações">
+          <details id="owner-panel" class="card owner-panel" hidden>
+            <summary class="owner-summary">
+              <span>👑 Painel do Dono</span>
+              <span class="mini-pill owner-pill">DONO</span>
+            </summary>
+            <div class="owner-body">
+              <div class="owner-btn-grid">
+                <button id="own-take" class="btn btn-primary btn-sm" type="button">🎮 Assumir</button>
+                <button id="own-skip" class="btn btn-secondary btn-sm" type="button">⏭️ Pular vez</button>
+                <button id="own-pause" class="btn btn-secondary btn-sm" type="button">⏸️ Pausar geral</button>
+                <button id="own-resume" class="btn btn-secondary btn-sm" type="button">▶️ Retomar geral</button>
+                <button id="own-auction" class="btn btn-auction btn-sm" type="button">🔨 Leilão 60s</button>
+              </div>
+              <div class="owner-target-box">
+                <label class="sc-label" for="own-target">Alvo (jogador da vez / fila / ID)</label>
+                <select id="own-target" class="input"></select>
+                <div class="owner-btn-grid">
+                  <button id="own-kick" class="btn btn-danger btn-sm" type="button">🚫 Kickar</button>
+                  <button id="own-credits" class="btn btn-secondary btn-sm" type="button">+25 Créditos</button>
+                  <button id="own-points" class="btn btn-secondary btn-sm" type="button">+500 Pontos</button>
+                  <button id="own-mod" class="btn btn-secondary btn-sm" type="button">🛡️ Dar MOD</button>
+                  <button id="own-vip" class="btn btn-secondary btn-sm" type="button">⭐ Dar VIP</button>
+                  <button id="own-unrole" class="btn btn-ghost btn-sm" type="button">Tirar cargo</button>
+                </div>
+              </div>
+            </div>
+          </details>
+
+          <section class="panel panel-actions" aria-label="Sua vez">
+            <div class="panel-head">
+              <h2>Sua vez</h2>
+              <span id="turn-pill" class="mini-pill">Livre</span>
+            </div>
+
+            <div id="credits-bar" class="credits-bar">
+              <div class="credits-left">
+                <span class="credits-badge">⚡ <strong id="credits-balance">0</strong> créditos</span>
+                <span id="credits-trial" class="credits-trial">10 min grátis</span>
+              </div>
+              <button id="recharge-toggle" class="btn btn-ghost btn-xs" type="button">+ Recarregar</button>
+            </div>
+
+            <div id="recharge-drawer" class="recharge-drawer" hidden>
+              <div class="recharge-head">
+                <span class="mini-label">PACOTES DE CRÉDITOS</span>
+                <span id="recharge-provider" class="mini-pill">Manual</span>
+              </div>
+              <div id="recharge-packages" class="recharge-packages">
+                <button class="btn btn-secondary btn-sm pack-btn" type="button" data-pack="pack-25">
+                  25 cr · R$ 10,00
+                </button>
+                <button class="btn btn-secondary btn-sm pack-btn" type="button" data-pack="pack-60">
+                  60 cr · R$ 20,00
+                </button>
+                <button class="btn btn-secondary btn-sm pack-btn" type="button" data-pack="pack-150">
+                  150 cr · R$ 45,00
+                </button>
+              </div>
+              <p id="recharge-status" class="credits-note"></p>
+            </div>
+
+            <button id="kick-cta" class="btn btn-kick" type="button" hidden>Jogar com Kick</button>
+
+            <details id="mic-box" class="mic-box">
+              <summary class="mic-summary">
+                <span class="mic-summary-left">
+                  <span aria-hidden="true">🎙️</span>
+                  <span id="mic-summary-label">Microfone (opcional)</span>
+                </span>
+                <span class="mic-chevron" aria-hidden="true">⌄</span>
+              </summary>
+              <div class="mic-body">
+                <p class="mic-copy">O navegador vai pedir para usar o microfone. Nada é enviado até você falar.</p>
+                <button id="mic-allow" class="btn btn-cta mic-allow-btn" type="button">🎙️ Permitir microfone</button>
+                <label class="mic-toggle-row">
+                  <span class="mic-toggle-copy">
+                    <strong>Falar na live quando for minha vez</strong>
+                    <small>Dá para desligar a qualquer momento. Nada é enviado antes da sua vez.</small>
+                  </span>
+                  <span class="mic-switch">
+                    <input id="mic-live-toggle" type="checkbox" />
+                    <span class="mic-slider" aria-hidden="true"></span>
+                  </span>
+                </label>
+              </div>
+            </details>
+
+            <form id="join-form" class="join-form">
+              <input
+                id="name"
+                class="input"
+                maxlength="20"
+                autocomplete="off"
+                placeholder="Digite seu apelido de jogador"
+                aria-label="Seu apelido"
+              />
+              <button id="join" class="btn btn-cta" type="submit">Entrar na fila grátis</button>
+            </form>
+
+            <button id="extend-turn" class="btn btn-extend" type="button" hidden>Estender +5 min (10 créditos)</button>
+            <div id="confirm-box" class="confirm-box" hidden>
+              <strong id="confirm-box-title" class="confirm-title">🎮 É a sua vez! Aceite para jogar</strong>
+              <p id="confirm-countdown" class="confirm-sub">Aceite em 20 s ou a vez passa para o próximo.</p>
+              <div class="confirm-actions">
+                <button id="confirm-accept" class="btn btn-confirm" type="button">✅ Aceitar e Jogar</button>
+                <button id="confirm-decline" class="btn btn-ghost btn-sm" type="button">Passar a vez</button>
+              </div>
+            </div>
+            <div id="confirm-ready-box" class="confirm-ready-box" hidden>
+              <strong>✅ Vaga confirmada!</strong>
+              <p id="confirm-ready-text" class="confirm-sub">
+                Aguardando a vez do jogador atual terminar para você assumir o controle.
+              </p>
+            </div>
+            <button id="pause-turn" class="btn btn-secondary" type="button" hidden>⏸️ Pausar vez</button>
+            <button id="leave" class="btn btn-danger" type="button" hidden>Sair da fila</button>
+
+            <div id="queue-eta-card" class="queue-eta-card" hidden>
+              <div class="queue-eta-top">
+                <div class="queue-estimates">
+                  <div>
+                    <span>Sua posição na fila</span>
+                    <strong id="queue-eta-pos" class="queue-eta-pos"></strong>
+                  </div>
+                  <div>
+                    <span>Tempo estimado</span>
+                    <strong id="queue-eta-time" class="queue-eta-time"></strong>
+                  </div>
+                </div>
+                <button
+                  id="queue-eta-bell"
+                  class="queue-eta-bell"
+                  type="button"
+                  title="Avisar quando sua vez estiver chegando"
+                  aria-pressed="false"
+                >
+                  🔔
+                </button>
+              </div>
+              <p id="queue-eta-note" class="queue-eta-note">
+                É sub e não aparece na fila dos subs? Mande uma mensagem no chat da Kick: o selo de sub te reconhece em
+                instantes.
+              </p>
+            </div>
+
+            <p id="status" class="status-text" aria-live="polite">Entre na fila para jogar.</p>
+            <p id="turn" class="turn-clock" role="timer" hidden></p>
+            <p id="credits-note" class="credits-note" hidden></p>
+
+            <div id="account" class="account-box" hidden>
+              <span id="account-name" class="account-name"></span>
+              <button id="logout" class="btn btn-ghost btn-sm" type="button">Sair</button>
+            </div>
+          </section>
+
+          <section id="community" class="panel panel-tabs" aria-label="Fila do jogo e atalhos">
+            <div class="tab-bar tab-bar-3" role="tablist">
+              <button
+                id="tab-queue"
+                class="tab-btn is-active"
+                type="button"
+                role="tab"
+                aria-selected="true"
+                aria-controls="panel-queue"
+              >
+                🎮 Fila do jogo
+              </button>
+              <button
+                id="tab-chat-jump"
+                class="tab-btn"
+                type="button"
+                role="tab"
+                aria-selected="false"
+                aria-controls="panel-chat"
+              >
+                💬 Chat
+              </button>
+              <button
+                id="tab-controls"
+                class="tab-btn"
+                type="button"
+                role="tab"
+                aria-selected="false"
+                aria-controls="panel-controls"
+              >
+                🎮 PS5
+              </button>
+            </div>
+
+            <div id="panel-queue" class="tab-panel" role="tabpanel" aria-labelledby="tab-queue">
+              <button
+                id="priority-toggle"
+                class="queue-feature queue-feature-priority"
+                type="button"
+                aria-haspopup="dialog"
+              >
+                <span class="queue-feature-icon" aria-hidden="true">♛</span>
+                <span><strong>Fila prioritária</strong><small>Menor espera e mais tempo de jogo.</small></span>
+                <span class="queue-feature-action">Ver planos <span aria-hidden="true">→</span></span>
+              </button>
+              <button id="queue-rewards" class="queue-feature queue-feature-rewards" type="button">
+                <span class="queue-feature-icon" aria-hidden="true">✦</span>
+                <span
+                  ><strong>Recompensas PlayPoints</strong><small>Veja como ganhar pontos na comunidade.</small></span
+                >
+                <span class="queue-feature-action">Ver recompensas <span aria-hidden="true">→</span></span>
+              </button>
+              <details class="queue-feature-details">
+                <summary class="queue-feature queue-feature-boost">
+                  <span class="queue-feature-icon" aria-hidden="true">↑</span>
+                  <span
+                    ><strong>Suba na fila grátis</strong><small>Use seus PlayPoints para ganhar posições.</small></span
+                  >
+                  <span class="queue-feature-action">Ver opções</span>
+                </summary>
+                <div id="boost-box" class="boost-box">
+                  <div class="boost-title">↑ Subir na fila grátis</div>
+                  <div class="boost-grid">
+                    <button class="boost-btn" type="button" data-boost="10">
+                      <strong>Subir 10 posições por 500 pontos</strong>
+                      <small id="boost-miss-10">Faltam 500 PlayPoints.</small>
+                    </button>
+                    <button class="boost-btn" type="button" data-boost="25">
+                      <strong>Subir 25 posições por 1.000 pontos</strong>
+                      <small id="boost-miss-25">Faltam 1.000 PlayPoints.</small>
+                    </button>
+                    <button class="boost-btn" type="button" data-boost="50">
+                      <strong>Subir 50 posições por 2.000 pontos</strong>
+                      <small id="boost-miss-50">Faltam 2.000 PlayPoints.</small>
+                    </button>
+                  </div>
+                  <p id="boost-foot" class="boost-foot">
+                    1 uso a cada 6 h. Hoje você ainda pode subir 100 de 100. Ninguém entra nas 20 primeiras posições.
+                  </p>
+                </div>
+              </details>
+              <details class="queue-reservation">
+                <summary>Reserva de vaga</summary>
+                <button id="reserve-turn" class="btn btn-reserve" type="button">
+                  📅 Reservar minha vez — R$ 5,00 (15 cr)
+                </button>
+                <p class="reserve-note">
+                  Se atualizar, fechar a página ou cair a conexão, você tem até 10 min reservados para voltar e manter
+                  sua vaga. Depois do prazo, entre novamente no fim da fila.
+                </p>
+              </details>
+              <section id="up-next" class="card upcoming-card" aria-label="Próximos jogadores">
+                <div class="panel-head">
+                  <span class="panel-label">PRÓXIMOS JOGADORES</span>
+                  <span id="line" class="line-summary">Ninguém jogando · 0 online</span>
+                </div>
+                <div id="queue-filters" class="queue-filters" role="group" aria-label="Filtrar fila">
+                  <button id="qfilter-regular" class="qfilter-btn is-active" type="button" data-filter="regular">
+                    Regular <span id="qcount-regular" class="qfilter-count">0</span>
+                  </button>
+                  <button id="qfilter-priority" class="qfilter-btn" type="button" data-filter="priority">
+                    👑 Prioritária <span id="qcount-priority" class="qfilter-count">0</span>
+                  </button>
+                  <button id="qfilter-sub" class="qfilter-btn" type="button" data-filter="sub">
+                    K Sub Kick <span id="qcount-sub" class="qfilter-count">0</span>
+                  </button>
+                </div>
+                <div id="qinfo-priority" class="qinfo-panel" hidden>
+                  <div class="qinfo-rp-row">
+                    <span class="qinfo-badge-r">R</span>
+                    <span class="qinfo-badge-p">P</span>
+                    <span>1 × 1: uma vez da fila regular, depois uma da prioritária.</span>
+                  </div>
+                  <div id="qempty-priority" class="qempty-dashed">
+                    <span class="qempty-crown" aria-hidden="true">👑</span>
+                    <p>Nenhum passe prioritário ainda. Seja o primeiro.</p>
+                  </div>
+                  <p class="qinfo-copy">
+                    As vezes se alternam 1 × 1: uma da fila regular, uma da prioritária. Quem da prioritária não estiver
+                    conectado sai da fila e, se voltar antes de jogar, volta com o mesmo valor e posição. Se ninguém da
+                    prioritária atender, a vez vai para a fila regular. Quem pagou mais joga primeiro; valores iguais
+                    seguem a ordem do pagamento. Se uma fila estiver vazia, a outra continua.
+                  </p>
+                  <details class="qrules-details">
+                    <summary>Regras e prioridade da fila</summary>
+                    <p class="qrules-body">
+                      Passes prioritários alternam 1 × 1 com a fila regular e ordenam por maior valor do passe, depois
+                      ordem de pagamento.
+                    </p>
+                  </details>
+                </div>
+
+                <div id="qinfo-sub" class="qinfo-panel" hidden>
+                  <div class="qinfo-sub-card">
+                    A cada 2 vezes da fila, 1 é de um sub da Kick, na frente de todo mundo.
+                  </div>
+                  <p id="qempty-sub" class="qinfo-copy">
+                    Nenhum sub na fila agora. Assine na Kick e entre na fila pra jogar antes.
+                  </p>
+                  <details class="qrules-details">
+                    <summary>Regras e prioridade da fila</summary>
+                    <p class="qrules-body">
+                      Subs ativos da Kick recebem prioridade intercalada a cada 2 turnos regulares da fila.
+                    </p>
+                  </details>
+                </div>
+                <ol id="waiting-list" class="waiting-list"></ol>
+                <p id="waiting-empty" class="waiting-empty">Ninguém esperando ainda. Seja o próximo da fila.</p>
+              </section>
+            </div>
+
+            <div
+              id="panel-chat"
+              class="tab-panel side-chat-panel"
+              role="tabpanel"
+              aria-labelledby="tab-chat-jump"
+              hidden
+            >
+              <div class="chat-showcase-head">
+                <span class="panel-label">CHAT AO VIVO</span>
+                <div class="chat-me-meta">
+                  <span id="side-chat-my-badge" class="chat-tier-badge" hidden></span>
+                  <span id="side-chat-my-level" class="chat-level-pill">Nv 1</span>
+                </div>
+              </div>
+
+              <div class="chat-pin-bar">
+                <span aria-hidden="true">📌</span>
+                <span id="side-chat-pin-text">Participe do chat ao vivo! Ganhe nível jogando e conversando.</span>
+              </div>
+
+              <ul id="side-chat-list" class="chat-list side-chat-list" aria-live="polite"></ul>
+              <p id="side-chat-empty" class="waiting-empty">
+                Nenhuma mensagem ainda. Mande um salve com emoji no chat!
+              </p>
+
+              <div class="chat-emoji-strip">
+                <button id="side-emoji-toggle" class="emoji-trigger" type="button" title="Abrir emojis">😀</button>
+                <div class="emoji-quick" aria-label="Emojis rápidos">
+                  <button class="emoji-btn" type="button" data-emoji="😂" data-target="side-chat-input">😂</button>
+                  <button class="emoji-btn" type="button" data-emoji="🔥" data-target="side-chat-input">🔥</button>
+                  <button class="emoji-btn" type="button" data-emoji="❤️" data-target="side-chat-input">❤️</button>
+                  <button class="emoji-btn" type="button" data-emoji="👏" data-target="side-chat-input">👏</button>
+                  <button class="emoji-btn" type="button" data-emoji="🎮" data-target="side-chat-input">🎮</button>
+                  <button class="emoji-btn" type="button" data-emoji="😎" data-target="side-chat-input">😎</button>
+                  <button class="emoji-btn" type="button" data-emoji="👑" data-target="side-chat-input">👑</button>
+                  <button class="emoji-btn" type="button" data-emoji="⚡" data-target="side-chat-input">⚡</button>
+                </div>
+              </div>
+
+              <div id="side-emoji-popover" class="emoji-popover" hidden>
+                <button class="emoji-btn" type="button" data-emoji="😄" data-target="side-chat-input">😄</button>
+                <button class="emoji-btn" type="button" data-emoji="🤣" data-target="side-chat-input">🤣</button>
+                <button class="emoji-btn" type="button" data-emoji="😍" data-target="side-chat-input">😍</button>
+                <button class="emoji-btn" type="button" data-emoji="🤩" data-target="side-chat-input">🤩</button>
+                <button class="emoji-btn" type="button" data-emoji="😮" data-target="side-chat-input">😮</button>
+                <button class="emoji-btn" type="button" data-emoji="😱" data-target="side-chat-input">😱</button>
+                <button class="emoji-btn" type="button" data-emoji="💀" data-target="side-chat-input">💀</button>
+                <button class="emoji-btn" type="button" data-emoji="👀" data-target="side-chat-input">👀</button>
+                <button class="emoji-btn" type="button" data-emoji="🚀" data-target="side-chat-input">🚀</button>
+                <button class="emoji-btn" type="button" data-emoji="🏆" data-target="side-chat-input">🏆</button>
+                <button class="emoji-btn" type="button" data-emoji="💎" data-target="side-chat-input">💎</button>
+                <button class="emoji-btn" type="button" data-emoji="🫡" data-target="side-chat-input">🫡</button>
+                <button class="emoji-btn" type="button" data-emoji="👍" data-target="side-chat-input">👍</button>
+                <button class="emoji-btn" type="button" data-emoji="👎" data-target="side-chat-input">👎</button>
+                <button class="emoji-btn" type="button" data-emoji="🎉" data-target="side-chat-input">🎉</button>
+                <button class="emoji-btn" type="button" data-emoji="💥" data-target="side-chat-input">💥</button>
+              </div>
+
+              <form id="side-chat-form" class="chat-form">
+                <input
+                  id="side-chat-input"
+                  class="input chat-input"
+                  maxlength="200"
+                  autocomplete="off"
+                  placeholder="Mande uma mensagem..."
+                  aria-label="Mensagem no chat"
+                />
+                <button id="side-like-btn" class="btn btn-like" type="button" title="Curtir transmissão">
+                  ❤️ <span id="side-like-count">0</span>
+                </button>
+                <button id="side-chat-send" class="btn btn-send" type="submit">Enviar</button>
+              </form>
+            </div>
+
+            <div id="panel-controls" class="tab-panel" role="tabpanel" aria-labelledby="tab-controls" hidden>
+              <p class="tab-note">Referência rápida das teclas mapeadas para o controle DualSense do PS5:</p>
+              <ul id="sidebar-keymap" class="keymap-compact"></ul>
+            </div>
+          </section>
+        </aside>
       </div>
-      <p><button id="unmute" type="button" hidden>Unmute</button></p>
-      <p id="restream" hidden>
-        <a id="restream-link" href="/" target="_blank" rel="noopener noreferrer">Watch the restream on Kick</a>
-      </p>
 
-      <section aria-label="Line">
-        <p id="status" aria-live="polite">Join the line to play.</p>
-        <p id="turn" role="timer" hidden></p>
-        <p id="line"></p>
-        <form id="join-form">
-          <input id="name" maxlength="20" autocomplete="off" placeholder="Your name" aria-label="Your name" />
-          <button id="join" type="submit">Join the line</button>
-        </form>
-        <p><button id="leave" type="button" hidden>Leave the line</button></p>
-        <p id="account" hidden><span id="account-name"></span> <button id="logout" type="button">Log out</button></p>
-      </section>
+      <div class="workspace-lower">
+        <section id="controls" class="card controller-showcase" aria-label="Controle PS5 DualSense ao vivo">
+          <div class="controller-showcase-head">
+            <div>
+              <span class="panel-label">CONTROLE PS5 DUALSENSE</span>
+              <h2>Visualização ao vivo dos comandos</h2>
+            </div>
+            <span id="pad-state-badge" class="pill pill-mode">Prévia local</span>
+          </div>
 
-      <p id="help"></p>
+          <div class="controller-showcase-body">
+            <div id="dualsense-panel" class="controller-stage-svg"></div>
+            <div class="controller-legend">
+              <div id="keymap-grid" class="keymap-grid"></div>
+              <p id="help" class="help-copy"></p>
+            </div>
+          </div>
+        </section>
+      </div>
+      <details id="how-it-works" class="card how-card" open>
+        <summary class="how-summary">
+          <span class="how-summary-title">
+            <span class="how-info-badge" aria-hidden="true">i</span>
+            Como funciona
+          </span>
+          <span class="how-chevron" aria-hidden="true">⌄</span>
+        </summary>
+
+        <div class="how-body">
+          <div class="how-sub-box">
+            <div class="how-sub-title">
+              <span class="kick-k-badge" aria-hidden="true">K</span>
+              Benefícios de sub na Kick
+            </div>
+            <ul class="how-sub-list">
+              <li>+5 minutos em cada vez de jogar</li>
+              <li>Fila de sub: a cada 2 vezes da fila, 1 é de sub</li>
+              <li>Badge SUB e mensagem destacada no chat</li>
+              <li>Sub de presente ganha tudo também</li>
+            </ul>
+            <a
+              id="how-kick-subscribe"
+              class="btn how-kick-btn"
+              href="https://kick.com"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Assinar na Kick
+            </a>
+          </div>
+
+          <div id="rules" class="how-notes">
+            <div class="rule-row">
+              <span aria-hidden="true">◷</span>
+              <div>
+                <strong>Fila grátis</strong>
+                <p>10 min por vez · ordem de chegada.</p>
+              </div>
+            </div>
+            <div class="rule-row">
+              <span aria-hidden="true">▷</span>
+              <div>
+                <strong>Quando chegar sua vez</strong>
+                <p>Clique em Assumir o controle.</p>
+              </div>
+            </div>
+            <div class="rule-row">
+              <span aria-hidden="true">⌛</span>
+              <div>
+                <strong>Tempo de jogo</strong>
+                <p>
+                  Cada vez começa com 10 min. Fila vazia dá mais 5 min sem desconectar. Se houver alguém esperando ao
+                  fim do tempo, passa a vez. Sem votação.
+                </p>
+              </div>
+            </div>
+            <div class="rule-row rule-restriction">
+              <span aria-hidden="true">🔒</span>
+              <p>Controles de sistema do console bloqueados.</p>
+            </div>
+          </div>
+        </div>
+      </details>
     </main>
 
-    <footer>
-      <p><a href="https://gtalab.dev" target="_blank" rel="noopener noreferrer">PlayGTA by gtalab</a></p>
+    <footer class="site-footer">
+      <p><a href="https://gtalab.dev" target="_blank" rel="noopener noreferrer">PlayGTA por gtalab</a></p>
     </footer>
 
-    <script type="module" src="/js/app.js"></script>
+    <!-- Modal 1: Superchat / Pedir música -->
+    <div id="modal-superchat" class="modal-backdrop" hidden>
+      <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="superchat-title">
+        <div class="modal-head">
+          <h2 id="superchat-title">Superchat</h2>
+          <button class="modal-close" type="button" data-close="modal-superchat" aria-label="Fechar">✕</button>
+        </div>
+
+        <div class="sc-mode-tabs" role="tablist">
+          <button class="sc-mode-btn" type="button" data-sc-mode="superchat" title="Superchat com Voz IA">💬</button>
+          <button class="sc-mode-btn" type="button" data-sc-mode="voice" title="Mensagem de voz">🎙️</button>
+          <button class="sc-mode-btn is-active" type="button" data-sc-mode="music" title="Música">🎵</button>
+        </div>
+
+        <div id="sc-ai-voice-row" class="sc-section" hidden>
+          <label class="sc-label" for="sc-ai-voice">✨ Selecionar Voz IA</label>
+          <div class="sc-input-row">
+            <select id="sc-ai-voice" class="input">
+              <option value="serjao">Serjão</option>
+              <option value="galvao">Galvão</option>
+              <option value="faustao">Faustão</option>
+              <option value="narrador">Narrador</option>
+              <option value="feminina">Voz Feminina</option>
+              <option value="robo">Robô</option>
+              <option value="esquilo">Esquilo</option>
+            </select>
+            <button id="sc-voice-preview" class="btn btn-secondary btn-sm" type="button" title="Ouvir prévia">▶</button>
+          </div>
+        </div>
+
+        <div class="sc-livepix-callout">
+          <div class="sc-livepix-info">
+            <span class="sc-livepix-badge">🎙️ Vozes de IA Oficiais</span>
+            <strong>Doar pelo LivePix (Serjão, Galvão, etc.)</strong>
+            <p>Doe direto na página oficial para usar as vozes famosas. Aparece na tela ao vivo!</p>
+          </div>
+          <a
+            id="sc-livepix-external-btn"
+            class="btn btn-livepix-external"
+            href="https://livepix.gg/mclov1ngames"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Abrir LivePix ↗
+          </a>
+        </div>
+
+        <div class="sc-section">
+          <span class="sc-label">Moeda</span>
+          <div class="sc-currency-tabs">
+            <button class="sc-cur-btn" type="button" data-sc-cur="BRL">BRL (R$)</button>
+            <button class="sc-cur-btn is-active" type="button" data-sc-cur="POINTS">Pontos</button>
+          </div>
+        </div>
+
+        <div class="sc-amount-box">
+          <span class="sc-amount-tag">Valor</span>
+          <div id="sc-brl-wrap" class="sc-brl-wrap" hidden>
+            <span>R$</span>
+            <input id="sc-brl-input" class="sc-brl-input" type="number" min="3" max="5000" step="1" value="3" />
+          </div>
+          <strong id="sc-amount-value">500 PlayPoints</strong>
+        </div>
+
+        <div id="sc-bonus-banner" class="sc-bonus-banner">⭐ +3 pontos ganhos com esta doação</div>
+        <p id="sc-min-note" class="sc-min-note">Mínimo: R$ 3,00 ou 500 PlayPoints</p>
+
+        <div id="sc-source-row" class="sc-sources">
+          <button class="sc-source-btn is-active" type="button" data-sc-src="youtube">
+            <strong>▶️ YouTube</strong>
+            <small>Peça uma música do YouTube</small>
+          </button>
+          <button class="sc-source-btn" type="button" data-sc-src="ai">
+            <strong>✨ Música IA</strong>
+            <small>Gere uma música nova na hora</small>
+          </button>
+        </div>
+
+        <div id="sc-voice-rec-row" class="sc-voice-rec" hidden>
+          <div class="sc-voice-head">
+            <span class="sc-label">🎙️ Mensagem de voz</span>
+            <small>Grave até 30s</small>
+          </div>
+          <div class="sc-rec-controls">
+            <button id="sc-rec-btn" class="btn btn-primary btn-sm" type="button">🎙️ Gravar</button>
+            <span id="sc-rec-timer" class="sc-rec-timer">● 0s / 30s</span>
+          </div>
+          <label class="sc-distort-row">
+            <input id="sc-voice-distort" type="checkbox" />
+            <span>Voz distorcida</span>
+          </label>
+          <label class="sc-label" for="sc-mic-select">Microfone</label>
+          <select id="sc-mic-select" class="input"></select>
+        </div>
+
+        <form id="song-form" class="sc-form">
+          <label id="sc-input-label" class="sc-label" for="song-input">🎵 Selecione uma música</label>
+          <div class="sc-input-row">
+            <input
+              id="song-input"
+              class="input"
+              maxlength="240"
+              autocomplete="off"
+              placeholder="Cole o link de um vídeo ou pesquise..."
+            />
+            <button id="sc-search-btn" class="btn btn-chip-blue btn-sm" type="submit" title="Buscar/Enviar">🔍</button>
+          </div>
+          <div id="sc-char-count" class="sc-char-count" hidden>0/240 caracteres</div>
+          <p id="sc-feedback" class="credits-note" hidden></p>
+          <button id="song-send" class="btn btn-sc-submit" type="submit">Continuar</button>
+        </form>
+
+        <p class="sc-footnote">Doações não alteram sua posição na fila.</p>
+      </div>
+    </div>
+
+    <!-- Modal 2: Como ganhar PlayPoints -->
+    <div id="modal-playpoints" class="modal-backdrop" hidden>
+      <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="pp-title">
+        <div class="modal-head">
+          <h2 id="pp-title">⚡ Como ganhar PlayPoints</h2>
+          <button class="modal-close" type="button" data-close="modal-playpoints" aria-label="Fechar">✕</button>
+        </div>
+
+        <p class="pp-balance-line">⚡ <strong id="pp-modal-balance">0</strong> PlayPoints disponíveis</p>
+
+        <ul class="pp-daily" aria-label="Seu progresso de hoje">
+          <li><span>Curtidas hoje</span><strong id="pp-likes">0/20</strong></li>
+          <li><span>Mensagens no chat hoje</span><strong id="pp-chat">0/10</strong></li>
+          <li><span>Tempo assistido hoje</span><strong id="pp-watch">0/180 pts</strong></li>
+        </ul>
+        <p class="pp-daily-note">Os limites renovam todo dia às 00:00 (horário de Brasília).</p>
+
+        <ol class="pp-steps">
+          <li>
+            <span class="pp-num">1</span>
+            <p id="pp-kick-text">Assista na Kick e participe do chat/curtidas para juntar pontos.</p>
+          </li>
+          <li>
+            <span class="pp-num">2</span>
+            <p>
+              Interaja na sala: chat (+15, até 10 por dia, 1 a cada 30 s), curtida (+5, até 20 por dia), voto (+10),
+              fila (+50) e +5 a cada 5 min assistindo (até 180 por dia).
+            </p>
+          </li>
+          <li>
+            <span class="pp-num">3</span>
+            <p>Vincule sua conta da Kick quando ativada para manter seus PlayPoints salvos na conta.</p>
+          </li>
+          <li>
+            <span class="pp-num">4</span>
+            <p>Use: pedir música (500 PlayPoints), votar ou ativar efeitos e +1 min para quem joga.</p>
+          </li>
+          <li>
+            <span class="pp-num">5</span>
+            <p>Use na fila grátis para subir posições: 500 = 10 · 1.000 = 25 · 2.000 = 50.</p>
+          </li>
+        </ol>
+
+        <div class="pp-actions">
+          <a id="pp-kick-btn" class="btn btn-kick" href="/" target="_blank" rel="noopener noreferrer">Abrir a Kick ↗</a>
+          <button id="pp-link-btn" class="btn btn-secondary" type="button">Vincular Kick</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal 3: Trollar a gameplay -->
+    <div id="modal-troll" class="modal-backdrop" hidden>
+      <div class="modal-card modal-card-wide" role="dialog" aria-modal="true" aria-labelledby="troll-title">
+        <div class="modal-head">
+          <h2 id="troll-title" class="troll-heading">TROLLAR A GAMEPLAY</h2>
+          <button class="modal-close" type="button" data-close="modal-troll" aria-label="Fechar">✕</button>
+        </div>
+        <p class="troll-subtitle">
+          Pague em Reais (PIX LivePix) para mudar a partida ao vivo, ou use seus PlayPoints acumulados.
+        </p>
+
+        <div id="troll-active-row" class="troll-active-row" hidden>
+          <span class="mini-label">VALENDO AGORA</span>
+          <span id="troll-badge-hardcore" class="mode-timer-pill is-hardcore" hidden>HARDCORE · 00:00</span>
+          <span id="troll-badge-dopamine" class="mode-timer-pill is-dopamine" hidden>DOPAMINA · 00:00</span>
+        </div>
+
+        <div class="troll-grid">
+          <div class="troll-card is-red">
+            <div class="troll-card-top">
+              <span class="troll-icon">💀</span>
+              <strong>R$ 30,00 · 30 min</strong>
+            </div>
+            <h3>Modo hardcore</h3>
+            <p>Ativa o modo Hardcore por 30 min (ou 3.000 PlayPoints).</p>
+            <button class="troll-choose troll-opt" type="button" data-effect="hardcore">Escolher</button>
+          </div>
+
+          <div class="troll-card is-pink">
+            <div class="troll-card-top">
+              <span class="troll-icon">🔥</span>
+              <strong>R$ 30,00 · 30 min</strong>
+            </div>
+            <h3>Modo dopamina</h3>
+            <p>Mais deslike que like: fora da vez! Duração 30 min (ou 3.000 PlayPoints).</p>
+            <button class="troll-choose troll-opt" type="button" data-effect="dopamine">Escolher</button>
+          </div>
+
+          <div class="troll-card is-purple">
+            <div class="troll-card-top">
+              <span class="troll-icon">👻</span>
+              <strong id="troll-scare-price">R$ 5,00 · por som</strong>
+            </div>
+            <h3>Trollar o jogador com um susto</h3>
+            <p>Dispara um susto com som e tremor na tela (ou PlayPoints).</p>
+            <button class="troll-choose troll-opt" type="button" data-effect="scare">Escolher</button>
+          </div>
+
+          <div class="troll-card is-teal">
+            <div class="troll-card-top">
+              <span class="troll-icon">⏱️</span>
+              <strong id="troll-gift-price">R$ 3,00 · +1 min</strong>
+            </div>
+            <h3>Contribuir com o gameplay</h3>
+            <p>Adiciona +1 minuto real no cronômetro de quem está no controle (ou PlayPoints).</p>
+            <button class="troll-choose troll-opt" type="button" data-effect="gift-time">Escolher</button>
+          </div>
+        </div>
+        <p id="troll-feedback" class="credits-note" hidden></p>
+      </div>
+    </div>
+
+    <!-- Modal 4: Aceitar a vez (Ready Check) -->
+    <div id="modal-confirm" class="modal-backdrop" hidden>
+      <div class="modal-card confirm-modal-card" role="dialog" aria-modal="true" aria-labelledby="confirm-modal-title">
+        <div class="modal-head">
+          <h2 id="confirm-modal-title">🎮 Sua vez chegou!</h2>
+        </div>
+        <p id="confirm-modal-copy" class="confirm-modal-copy">
+          Confirme agora que você está pronto para assumir o controle do console. Se o tempo acabar, a vez passa
+          automaticamente para o próximo jogador da fila.
+        </p>
+        <div class="confirm-modal-timer-box">
+          <span class="mini-label">TEMPO PARA ACEITAR</span>
+          <strong id="confirm-modal-seconds" class="confirm-modal-seconds">20 s</strong>
+        </div>
+        <div class="confirm-modal-actions">
+          <button id="confirm-modal-accept" class="btn btn-confirm" type="button">✅ Aceitar e Assumir Controle</button>
+          <button id="confirm-modal-decline" class="btn btn-danger" type="button">
+            Não quero agora (Passar a vez)
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal 5: Leilão da próxima vez -->
+    <div id="modal-priority" class="modal-backdrop" hidden>
+      <div class="modal-card priority-modal" role="dialog" aria-modal="true" aria-labelledby="priority-title">
+        <div class="modal-head">
+          <h2 id="priority-title"><span aria-hidden="true">♕</span> Fila prioritária</h2>
+          <button class="modal-close" type="button" data-close="modal-priority" aria-label="Fechar">✕</button>
+        </div>
+        <p>
+          A fila da comunidade é gratuita. Se preferir a fila prioritária, use seus créditos em um dos passes abaixo.
+        </p>
+        <form id="priority-checkout" class="priority-modal-section">
+          <p class="priority-pix-label">PIX (R$)</p>
+          <fieldset class="priority-package-field">
+            <legend>Escolha um pacote de créditos</legend>
+            <div id="priority-packages" class="priority-packages"></div>
+          </fieldset>
+          <div class="priority-modal-section">
+            <h3>Passes da fila prioritária</h3>
+            <div class="priority-tiers">
+              <button id="join-prio-15" class="tier-btn" type="button">
+                <span class="tier-price">25 cr+</span>
+                <strong class="tier-time">15 min</strong>
+              </button>
+              <button id="join-prio-20" class="tier-btn" type="button">
+                <span class="tier-price">50 cr+</span>
+                <strong class="tier-time">20 min</strong>
+              </button>
+            </div>
+            <p id="priority-balance" class="priority-balance"></p>
+          </div>
+          <button id="priority-pay" class="btn priority-pay" type="submit" disabled>Gerar PIX</button>
+          <p id="priority-checkout-status" class="priority-checkout-status" role="status"></p>
+        </form>
+        <p class="priority-modal-note">
+          Após a confirmação do PIX, use os créditos para escolher um passe. A entrada na fila prioritária é feita
+          separadamente.
+        </p>
+      </div>
+    </div>
+
+    <div id="modal-auction" class="modal-backdrop" hidden>
+      <div class="modal-card auction-modal-card" role="dialog" aria-modal="true" aria-labelledby="auction-modal-title">
+        <div class="modal-head">
+          <h2 id="auction-modal-title" class="auction-modal-heading">LEILÃO DA PRÓXIMA VEZ</h2>
+          <button class="modal-close" type="button" data-close="modal-auction" aria-label="Fechar">✕</button>
+        </div>
+        <p class="auction-modal-copy">
+          O maior lance até o fim do turno joga em seguida. Lance com PIX só vale depois que o PIX cair.
+        </p>
+
+        <form id="auction-modal-form" class="auction-modal-form">
+          <label id="auction-min-label" class="sc-label" for="auction-modal-amount">
+            Seu lance (mínimo R$ 5,00 / 20 cr)
+          </label>
+          <input
+            id="auction-modal-amount"
+            class="input auction-modal-input"
+            type="number"
+            min="20"
+            step="1"
+            value="20"
+          />
+
+          <label class="auction-consent-box">
+            <input id="auction-agree" type="checkbox" />
+            <span>
+              <strong
+                >Isto é uma doação. Não há devolução nem reembolso. Se você não ganhar, o valor vira crédito para os
+                próximos leilões (sem validade, não sacável; se a conta for apagada, o crédito é perdido).</strong
+              >
+              Li e concordo.
+            </span>
+          </label>
+
+          <button id="auction-pix-btn" class="btn btn-auction-pix" type="submit" disabled>Gerar PIX (--s)</button>
+          <button id="auction-credits-btn" class="btn btn-secondary" type="button" disabled>
+            Usar créditos (0 cr)
+          </button>
+          <p id="auction-feedback" class="credits-note" hidden></p>
+        </form>
+
+        <p class="auction-legal-note">
+          Todas as doações e compras são doações ao canal, como superchats, e não são reembolsáveis. Você não está
+          comprando o jogo nem acesso ao jogo: são doações para o canal.
+        </p>
+        <p class="auction-legal-links">
+          Ao pagar, você concorda com os <a href="#rules">Termos de Uso</a> e a
+          <a href="#rules">Política de Privacidade</a>.
+        </p>
+      </div>
+    </div>
+
+    <script type="module" src="/js/app.js?v=9"></script>
   </body>
 </html>

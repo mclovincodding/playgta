@@ -7,6 +7,7 @@ import type { Account } from '../../application/login-sessions.ts';
 import type { Logger } from '../../application/ports.ts';
 import type { Presence } from '../../application/presence.ts';
 import { ConnectionLimit, type RateLimiter } from '../../application/rate-limiter.ts';
+import { hashToken } from '../../application/tokens.ts';
 import { clientOrigin, type TrustedProxy } from '../http/client-origin.ts';
 
 /** Browsers send controller frames up to ~125/s plus heartbeats and pings. */
@@ -114,6 +115,14 @@ export class PlayerGateway implements Notifier {
     }
   }
 
+  /** Broadcasts a binary frame (e.g. controller live voice PCM) to every other open socket. */
+  toOthersBinary(senderId: string, data: Uint8Array): void {
+    for (const [id, client] of this.#sockets) {
+      if (id === senderId || client.readyState !== client.OPEN) continue;
+      if (client.bufferedAmount <= MAX_BUFFERED_BYTES) client.send(data);
+    }
+  }
+
   #sameSite(origin: string | undefined, req: IncomingMessage): boolean {
     if (!origin) return true;
     const url = URL.parse(origin);
@@ -135,17 +144,21 @@ export class PlayerGateway implements Notifier {
 
     const resumeParam = new URL(req.url ?? '/', 'http://localhost').searchParams.get('resume') ?? '';
     const resumedId = resumeParam ? presence.resume(resumeParam) : null;
+    const prevResumeHash = !resumedId && resumeParam ? hashToken(resumeParam) : null;
     const { playerId, resumeToken } = resumedId
       ? { playerId: resumedId, resumeToken: resumeParam }
       : presence.connect();
     // Read once: logging in reloads the page, so a new login always comes with a new socket.
     const account = this.#o.accountOf(req);
+    const isOwner = lobby.isOwnerAccount(account);
     const videoToken = randomUUID();
     this.#sockets.set(playerId, socket);
     this.#videoTokens.set(videoToken, playerId);
 
-    socket.send(JSON.stringify({ type: 'hello', id: playerId, videoToken, resumeToken, resumed: resumedId !== null }));
-    lobby.welcome(playerId, resumedId !== null);
+    socket.send(
+      JSON.stringify({ type: 'hello', id: playerId, videoToken, resumeToken, resumed: resumedId !== null, isOwner }),
+    );
+    lobby.welcome(playerId, resumedId !== null, account?.id ?? null, prevResumeHash, account?.name ?? null);
 
     const state = { windowStart: Date.now(), messages: 0, lastLineChange: 0 };
     socket.on('message', (data, isBinary) => {
@@ -160,6 +173,10 @@ export class PlayerGateway implements Notifier {
       }
       const bytes = Array.isArray(data) ? Buffer.concat(data) : Buffer.isBuffer(data) ? data : Buffer.from(data);
       if (isBinary) {
+        if (bytes[0] === 2) {
+          if (bytes.length >= 3 && bytes.length <= 4096) lobby.voice(playerId, bytes);
+          return;
+        }
         // Hot path: the 15-byte controller frame.
         const frame = decodeInput(bytes);
         if (frame) lobby.input(playerId, frame);
@@ -171,7 +188,14 @@ export class PlayerGateway implements Notifier {
         case 'join': {
           if (now - state.lastLineChange < LINE_CHANGE_MIN_MS) break;
           state.lastLineChange = now;
-          const rejected = lobby.join(playerId, { name: stringField(message, 'name'), account, origin });
+          const passTier = message.passTier === '20' ? '20' : message.passTier === '15' ? '15' : undefined;
+          const rejected = lobby.join(playerId, {
+            name: stringField(message, 'name'),
+            account,
+            origin,
+            priority: message.priority === true,
+            ...(passTier && { passTier }),
+          });
           if (rejected) this.toPlayer(playerId, { type: 'join-rejected', reason: rejected });
           break;
         }
@@ -180,11 +204,58 @@ export class PlayerGateway implements Notifier {
           state.lastLineChange = now;
           lobby.leave(playerId);
           break;
+        case 'boost':
+          lobby.boostQueue(playerId, message.tier);
+          break;
+        case 'song':
+          lobby.requestSong(playerId, {
+            name: stringField(message, 'name'),
+            account,
+            song: message.song,
+            mode: message.mode,
+            source: message.source,
+          });
+          break;
+        case 'troll':
+          lobby.troll(playerId, { name: stringField(message, 'name'), account, effect: message.effect });
+          break;
+        case 'extend':
+          lobby.extendTurn(playerId);
+          break;
+        case 'reserve':
+          lobby.reserveTurn(playerId);
+          break;
+        case 'confirm':
+          lobby.confirmTurn(playerId);
+          break;
+        case 'pause-turn':
+          lobby.pauseTurn(playerId);
+          break;
+        case 'resume-turn':
+          lobby.resumeTurn(playerId);
+          break;
+        case 'chat':
+          lobby.chat(playerId, { name: stringField(message, 'name'), account, text: message.text });
+          break;
+        case 'like':
+          lobby.like(playerId);
+          break;
+        case 'bid':
+          lobby.bid(playerId, { name: stringField(message, 'name'), account, origin, amount: message.amount });
+          break;
         case 'ping':
           this.toPlayer(playerId, { type: 'pong', t: typeof message.t === 'number' ? message.t : 0 });
           break;
         case 'video-stalled':
           lobby.videoStalled(playerId);
+          break;
+        case 'vote':
+          lobby.vote(playerId, message.value);
+          break;
+        case 'owner':
+          if (lobby.isOwnerAccount(account)) {
+            lobby.ownerAction(playerId, account, message);
+          }
           break;
       }
     });

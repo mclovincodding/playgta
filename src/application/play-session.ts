@@ -1,6 +1,12 @@
-import { type Button, isActive, parseControllerState } from '../domain/controller-state.ts';
+import {
+  type Button,
+  type ControllerState,
+  isActive,
+  NEUTRAL_STATE,
+  parseControllerState,
+} from '../domain/controller-state.ts';
 import { cleanPlayerName } from '../domain/names.ts';
-import type { PauseReason, QueueSnapshot, TurnQueue } from '../domain/turn-queue.ts';
+import type { PauseReason, QueueSnapshot, QueueTier, TurnQueue } from '../domain/turn-queue.ts';
 import type { Clock, ConsoleAdapter } from './ports.ts';
 
 /**
@@ -20,8 +26,12 @@ type PlaySessionOptions = {
   blockedButtons?: readonly Button[];
   /** A controller who does nothing for this long loses the turn, if someone is waiting. */
   idleTurnMs?: number;
-  /** Called with the controller removed for idling, so they can be told why. */
-  onIdleRemoved?: (id: string) => void;
+  /** Called with the controller removed for idling and their remaining ms, so they can be told and banked. */
+  onIdleRemoved?: (id: string, remainingMs: number) => void;
+  /** Called when a promoted player fails to accept their turn in time. */
+  onConfirmExpired?: (id: string) => void;
+  /** Called with the sanitized controller state whenever input is applied or released. */
+  onState?: (state: ControllerState) => void;
   /** Places in line one origin (IP or account) may hold at once. */
   maxPlayersPerOrigin?: number;
 };
@@ -30,7 +40,14 @@ type PlaySessionOptions = {
 type JoinResult = number | 'origin-full';
 
 /** A player in a line saved before a restart. */
-export type RestoredPlayer = { id: string; name: string; origin?: string };
+export type RestoredPlayer = {
+  id: string;
+  name: string;
+  origin?: string;
+  priority?: boolean;
+  tier?: QueueTier;
+  turnMs?: number;
+};
 
 /**
  * Use cases for one shared console: who is in line, who is in control, and making sure only the
@@ -43,7 +60,9 @@ export class PlaySession {
   readonly #inputTimeoutMs: number;
   readonly #blockedButtons: readonly Button[];
   readonly #idleTurnMs: number;
-  readonly #onIdleRemoved: (id: string) => void;
+  readonly #onIdleRemoved: (id: string, remainingMs: number) => void;
+  readonly #onConfirmExpired: (id: string) => void;
+  readonly #onState: (state: ControllerState) => void;
   readonly #maxPlayersPerOrigin: number;
   /** playerId → origin, for the places-per-origin limit. */
   readonly #origins = new Map<string, string>();
@@ -61,17 +80,49 @@ export class PlaySession {
     this.#blockedButtons = options.blockedButtons ?? DEFAULT_BLOCKED_BUTTONS;
     this.#idleTurnMs = options.idleTurnMs ?? 60_000;
     this.#onIdleRemoved = options.onIdleRemoved ?? (() => {});
+    this.#onConfirmExpired = options.onConfirmExpired ?? (() => {});
+    this.#onState = options.onState ?? (() => {});
     this.#maxPlayersPerOrigin = options.maxPlayersPerOrigin ?? 1;
   }
 
   /** Joins the line (or keeps the current place). `origin` enforces the places-per-origin limit. */
-  join(id: string, name: string, origin?: string): JoinResult {
+  join(
+    id: string,
+    name: string,
+    origin?: string,
+    options: boolean | { priority?: boolean; front?: boolean; tier?: QueueTier; turnMs?: number } = false,
+  ): JoinResult {
     if (origin !== undefined && this.#queue.positionOf(id) === -1) {
       const sameOrigin = this.#queue.ids().filter((other) => this.#origins.get(other) === origin).length;
       if (sameOrigin >= this.#maxPlayersPerOrigin) return 'origin-full';
     }
     if (origin !== undefined) this.#origins.set(id, origin);
-    const position = this.#queue.join({ id, name: cleanPlayerName(name) });
+    const opts = typeof options === 'boolean' ? { priority: options } : options;
+    const position = this.#queue.join({
+      id,
+      name: cleanPlayerName(name),
+      ...(opts.priority && { priority: true }),
+      ...(opts.front && { front: true }),
+      ...(opts.tier && { tier: opts.tier }),
+      ...(opts.turnMs !== undefined && { turnMs: opts.turnMs }),
+    });
+    this.#trackController();
+    return position;
+  }
+
+  /** Moves a waiting player up by at most `positions`, never entering the top `minIndex` slots. */
+  boost(id: string, positions: number, minIndex = 20): number {
+    return this.#queue.boost(id, positions, minIndex);
+  }
+
+  /** Places an auction winner directly at the front of the waiting queue (or in control if free). */
+  joinFront(id: string, name: string, origin?: string): JoinResult {
+    if (origin !== undefined && this.#queue.positionOf(id) === -1) {
+      const sameOrigin = this.#queue.ids().filter((other) => this.#origins.get(other) === origin).length;
+      if (sameOrigin >= this.#maxPlayersPerOrigin) return 'origin-full';
+    }
+    if (origin !== undefined) this.#origins.set(id, origin);
+    const position = this.#queue.join({ id, name: cleanPlayerName(name), priority: true, front: true });
     this.#trackController();
     return position;
   }
@@ -82,7 +133,13 @@ export class PlaySession {
     for (const player of [...(current ? [current] : []), ...waiting]) {
       if (player.origin !== undefined) this.#origins.set(player.id, player.origin);
     }
-    const toPlayer = ({ id, name }: RestoredPlayer) => ({ id, name: cleanPlayerName(name) });
+    const toPlayer = ({ id, name, priority, tier, turnMs }: RestoredPlayer) => ({
+      id,
+      name: cleanPlayerName(name),
+      ...(priority && { priority: true }),
+      ...(tier && { tier }),
+      ...(turnMs !== undefined && { turnMs }),
+    });
     this.#releaseIfControllerChanges(() =>
       this.#queue.restore(
         current && { player: toPlayer(current), remainingMs: current.remainingMs },
@@ -110,12 +167,25 @@ export class PlaySession {
     return true;
   }
 
-  /** Admin: ends the current turn now. Returns false if nobody is playing. */
+  /** Admin or paid extension: ends the current turn now. Returns false if nobody is playing. */
   skipTurn(): boolean {
     const controller = this.#queue.controllerId();
     if (!controller) return false;
     this.leave(controller);
     return true;
+  }
+
+  /** Accepts a promoted turn so console input can begin with a fresh idle clock. */
+  confirm(id: string): boolean {
+    if (!this.#queue.confirm(id)) return false;
+    this.#trackedController = id;
+    this.#lastActiveAt = this.#idleClockNow();
+    return true;
+  }
+
+  /** Adds `ms` to the active controller's turn. Returns false if `id` is not controlling or still unconfirmed. */
+  extendTurn(id: string, ms: number): boolean {
+    return this.#queue.isController(id) && !this.#queue.isPendingConfirm(id) && this.#queue.extendCurrent(ms);
   }
 
   leave(id: string): void {
@@ -125,12 +195,13 @@ export class PlaySession {
 
   /** Forwards the controller's input to the console. Returns true when it did. */
   input(id: string, raw: unknown): boolean {
-    if (!this.#queue.isController(id)) return false;
+    if (!this.#queue.isController(id) || this.#queue.isPendingConfirm(id)) return false;
     const state = parseControllerState(raw);
     if (!state) return false;
     for (const button of this.#blockedButtons) state.buttons[button] = false;
     if (isActive(state)) this.#lastActiveAt = this.#idleClockNow();
     this.#device.apply(state);
+    this.#onState(state);
     this.#lastInputAt = this.#now();
     this.#holdingInput = true;
     return true;
@@ -157,18 +228,28 @@ export class PlaySession {
     return true;
   }
 
-  /** Advances turns and removes an idle controller. Returns true if the line changed. */
+  /** Advances turns, expires unconfirmed ready-checks/promotions and removes an idle controller. */
   tick(): boolean {
     if (this.#queue.pausedAt() !== null) return false;
     let changed = false;
+    const expiredIds: string[] = [];
     this.#releaseIfControllerChanges(() => {
-      changed = this.#queue.tick();
+      changed = this.#queue.tick((expiredId) => expiredIds.push(expiredId));
     });
+    for (const expiredId of expiredIds) {
+      this.#origins.delete(expiredId);
+      this.#onConfirmExpired(expiredId);
+    }
     const controller = this.#queue.controllerId();
     const kickAt = this.idleKickAt();
     if (controller && kickAt !== null && this.#now() >= kickAt) {
+      const snap = this.#queue.snapshot();
+      const remainingMs =
+        snap.current?.id === controller && !this.#queue.isPendingConfirm(controller)
+          ? Math.max(0, snap.current.endsAt - this.#now())
+          : 0;
       this.leave(controller);
-      this.#onIdleRemoved(controller);
+      this.#onIdleRemoved(controller, remainingMs);
       changed = true;
     }
     return changed;
@@ -176,16 +257,21 @@ export class PlaySession {
 
   /**
    * When (epoch ms) the controller loses the turn for doing nothing, if they keep doing nothing.
-   * Null when it cannot happen: nobody playing, nobody waiting, or paused.
+   * Null when it cannot happen: nobody playing, awaiting turn confirmation, nobody waiting, or paused.
    */
   idleKickAt(): number | null {
-    if (this.#queue.pausedAt() !== null) return null;
+    if (this.#idleTurnMs <= 0) return null;
+    if (this.#queue.pausedAt() !== null || this.#queue.isPendingConfirm()) return null;
     if (!this.#queue.controllerId() || this.#queue.snapshot().waiting.length === 0) return null;
     return this.#lastActiveAt + this.#idleTurnMs;
   }
 
   isController(id: string): boolean {
     return this.#queue.isController(id);
+  }
+
+  isPendingConfirm(id?: string): boolean {
+    return this.#queue.isPendingConfirm(id);
   }
 
   controllerId(): string | null {
@@ -203,7 +289,10 @@ export class PlaySession {
   #releaseIfControllerChanges(action: () => void): void {
     const before = this.#queue.controllerId();
     action();
-    if (before !== null && before !== this.#queue.controllerId()) this.#release();
+    if (before !== null && before !== this.#queue.controllerId()) {
+      if (this.#queue.positionOf(before) === -1) this.#origins.delete(before);
+      this.#release();
+    }
     this.#trackController();
   }
 
@@ -223,5 +312,6 @@ export class PlaySession {
   #release(): void {
     this.#holdingInput = false;
     this.#device.release();
+    this.#onState(NEUTRAL_STATE);
   }
 }

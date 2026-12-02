@@ -3,8 +3,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 /** The request body was larger than allowed. */
 export class PayloadTooLarge extends Error {}
 
-/** Reads the body as UTF-8 text, refusing more than `maxBytes`. */
-export async function readText(req: IncomingMessage, maxBytes: number): Promise<string> {
+/** Preserves request bytes for signature checks while limiting the amount buffered. */
+export async function readBody(req: IncomingMessage, maxBytes: number): Promise<Buffer> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
@@ -13,7 +13,12 @@ export async function readText(req: IncomingMessage, maxBytes: number): Promise<
     if (size > maxBytes) throw new PayloadTooLarge();
     chunks.push(buffer);
   }
-  return Buffer.concat(chunks).toString('utf8');
+  return Buffer.concat(chunks);
+}
+
+/** Reads the body as UTF-8 text, refusing more than `maxBytes`. */
+export async function readText(req: IncomingMessage, maxBytes: number): Promise<string> {
+  return (await readBody(req, maxBytes)).toString('utf8');
 }
 
 /** Reads a JSON object body; null when it is not one (or too large). */

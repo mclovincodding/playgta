@@ -18,16 +18,16 @@ const SECURITY_HEADERS: Readonly<Record<string, string>> = {
     "img-src 'self'",
     "media-src 'self' blob:",
     "connect-src 'self'",
-    "frame-src 'none'",
+    'frame-src https://www.youtube.com https://www.youtube-nocookie.com',
     "frame-ancestors 'none'",
     "base-uri 'none'",
     "form-action 'self'",
   ].join('; '),
   'x-content-type-options': 'nosniff',
-  'referrer-policy': 'no-referrer',
+  'referrer-policy': 'strict-origin-when-cross-origin',
   'x-frame-options': 'DENY',
   'cross-origin-opener-policy': 'same-origin',
-  'permissions-policy': 'camera=(), geolocation=(), microphone=()',
+  'permissions-policy': 'camera=(), geolocation=(), microphone=(self)',
 };
 
 /** The admin API (used by `bun run admin`); it answers only to direct local requests. */
@@ -45,6 +45,8 @@ type HttpServerOptions = {
   publicDir: string;
   auth: AuthApi;
   admin: AdminApi | null;
+  /** Optional payments checkout/webhook handler (`/api/payments/*`). */
+  payments?: RequestHandler | null;
   /** Video signaling handlers (WHEP proxies). */
   video: readonly RequestHandler[];
   /** Public, non-secret settings the page needs (`/config.json`). */
@@ -127,6 +129,7 @@ export function createHttpServer(options: HttpServerOptions): Server {
     if (url.pathname === '/config.json') return json(res, options.clientConfig());
     if (await options.auth.handle(req, res)) return;
     if (local && options.admin && (await options.admin.handle(req, res))) return;
+    if (options.payments && (await options.payments(req, res))) return;
     for (const handler of options.video) if (await handler(req, res)) return;
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       res.writeHead(405, { allow: 'GET, HEAD' }).end();

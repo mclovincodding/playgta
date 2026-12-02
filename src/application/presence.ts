@@ -10,7 +10,7 @@ type PresenceOptions = {
   onExpire: (playerId: string) => void;
 };
 
-type Entry = { resumeHash: string; connected: boolean; expiresAt: number };
+type Entry = { resumeHash: string; connected: boolean; expiresAt: number; graceMs?: number };
 
 /**
  * Who is here and who is just reconnecting. A Wi-Fi blip or a page reload must not cost a player
@@ -61,11 +61,25 @@ export class Presence {
     return playerId;
   }
 
+  /** Extends a player's reconnect grace window (e.g. paid turn reservation). */
+  reserve(playerId: string, graceMs = 10 * 60_000): boolean {
+    const entry = this.#players.get(playerId);
+    if (!entry) return false;
+    entry.graceMs = Math.max(this.#graceMs, graceMs);
+    if (!entry.connected) entry.expiresAt = this.#now() + entry.graceMs;
+    return true;
+  }
+
   disconnect(playerId: string): void {
     const entry = this.#players.get(playerId);
     if (!entry) return;
     entry.connected = false;
-    entry.expiresAt = this.#now() + this.#graceMs;
+    entry.expiresAt = this.#now() + (entry.graceMs ?? this.#graceMs);
+  }
+
+  /** True while the player currently has an active connection. */
+  isConnected(playerId: string): boolean {
+    return this.#players.get(playerId)?.connected ?? false;
   }
 
   /** Expires players whose grace period ran out. Call periodically. */
