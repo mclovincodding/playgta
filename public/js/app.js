@@ -1916,7 +1916,7 @@ const video = {
       route: '/api/video',
       token: state.videoToken,
       iceServers: state.config.iceServers ?? [],
-      kinds: new URLSearchParams(location.search).get('kinds') === 'video' ? ['video'] : ['video', 'audio'],
+      kinds: ['video', 'audio'],
       onTrack: (track) => {
         stream.addTrack(track);
         $('live').srcObject = stream;
